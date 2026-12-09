@@ -11,7 +11,8 @@ CREATE TABLE IF NOT EXISTS audit_event (
  sequence_no BIGINT PRIMARY KEY, event_id VARCHAR(36) NOT NULL UNIQUE, event_type VARCHAR(120) NOT NULL,
  actor_id VARCHAR(200) NOT NULL, resource_type VARCHAR(120) NOT NULL, resource_id VARCHAR(200) NOT NULL,
  payload_json CLOB NOT NULL, occurred_at TIMESTAMP WITH TIME ZONE NOT NULL,
- previous_hash VARCHAR(64) NOT NULL, record_hash VARCHAR(64) NOT NULL, archived BOOLEAN NOT NULL DEFAULT FALSE);
+ previous_hash VARCHAR(64) NOT NULL, record_hash VARCHAR(64) NOT NULL,
+payload_commitment VARCHAR(64),archived BOOLEAN NOT NULL DEFAULT FALSE);
 CREATE INDEX IF NOT EXISTS idx_audit_actor ON audit_event(actor_id);
 CREATE INDEX IF NOT EXISTS idx_audit_resource ON audit_event(resource_type, resource_id);
 CREATE INDEX IF NOT EXISTS idx_audit_type_time ON audit_event(event_type, occurred_at);
