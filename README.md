@@ -1,480 +1,610 @@
-# Audit Log Service — Java / Maven / H2
+# Audit Log Service — Java / Spring Boot / H2
 
 ## 1. Project Overview
 
-This project is a Java-based audit logging service developed for the audit-log assessment. It uses Spring Boot, Maven, and a local file-backed H2 database. PostgreSQL installation is not required.
+The Audit Log Service is a Java-based backend application developed for the Audit Log Service engineering assessment.
 
-## 2. Requirements
+The application provides a secure and tamper-evident audit logging system using cryptographic hash chains. It supports audit event creation, event retrieval, filtering, pagination, integrity verification, retention archiving, structured payload redaction, bulk exports, and account-access compliance reporting.
 
-- JDK 21
-- Eclipse IDE with Maven support (m2e)
-- Internet access for Maven dependency downloads during the first build
+The primary objective is to maintain reliable audit records, detect unauthorized modifications, and provide verifiable audit information.
 
-## 3. Import into Eclipse
+## 2. Technology Stack and Frameworks
 
-1. Extract the project ZIP file.
-2. In Eclipse, select **File → Import → Maven → Existing Maven Projects**.
-3. Select the extracted project folder containing `pom.xml`.
-4. Click **Finish** and wait for Maven dependencies to download.
-5. Configure the environment variable described in the Database Configuration section.
-6. Run `src/main/java/com/example/auditlog/AuditLogApplication.java` using **Run As → Java Application**.
-7. The application runs at `http://localhost:8080`.
+The project uses the following technologies and frameworks:
 
-## 4. Database Configuration
+| Technology / Framework | Version | Purpose |
+|---|---|---|
+| Java | 21 | Core programming language |
+| Spring Boot | 3.4.3 | Backend application framework |
+| Spring Web | Spring Boot 3.4.3 | REST API development |
+| Spring Security | Spring Boot 3.4.3 | Authentication and authorization |
+| Spring Validation | Spring Boot 3.4.3 | Request validation |
+| Spring JDBC | Spring Boot 3.4.3 | Database operations |
+| H2 Database | Project dependency | Embedded database |
+| Maven | Project build tool | Dependency and build management |
+| JUnit 5 | Project dependency | Automated testing |
+| Spring Security Test | Project dependency | Security testing |
+| Jackson | Project dependency | JSON serialization and processing |
+| SHA-256 | Java Cryptography APIs | Audit record hashing |
+| HMAC-SHA256 | Java Cryptography APIs | Payload integrity commitments |
+| Git | Version control | Source code management |
+| GitHub | Remote repository | Project hosting and development history |
+| Postman | API testing tool | Manual API validation |
+| Eclipse IDE | Development environment | Java application development |
 
-The project uses a file-backed H2 database.
-
-- JDBC URL: `jdbc:h2:file:./data/auditdb`
-- Username: `sa`
-- Password: blank (local development configuration)
-
-### H2 Console
-
-The H2 Console is available at:
-
-`http://localhost:8080/h2-console`
-
-Use the JDBC URL and credentials listed above.
-
-### HMAC Secret Configuration
-
-The application uses the `AUDIT_REDACTION_SECRET` environment variable to generate HMAC-SHA256 payload commitments.
-
-Before running the application:
-
-1. In Eclipse, open **Run → Run Configurations**.
-2. Select the Spring Boot or Java application run configuration.
-3. Open the **Environment** tab.
-4. Add a variable named `AUDIT_REDACTION_SECRET`.
-5. Set its value to a strong, locally generated secret.
-6. Apply the changes and run the application.
-
-Keep this secret private. Do not commit it to GitHub or include it in exported files.
-
-The application property has an empty default. A valid secret is required for operations that create new HMAC payload commitments.
-
-## 5. API Examples
-
-### Create an audit event
-
-```http
-POST http://localhost:8080/audit
-Content-Type: application/json
-
-{
-  "eventType": "USER_LOGIN",
-  "actorId": "user-101",
-  "resourceType": "CLIENT_ACCOUNT",
-  "resourceId": "account-9001",
-  "payload": {
-    "ipAddress": "192.0.2.10",
-    "result": "SUCCESS"
-  }
-}
-```
-
-### Query and paginate audit events
-
-```http
-GET http://localhost:8080/audit?actorId=user-101&page=0&size=20
-
-GET http://localhost:8080/audit?resourceType=CLIENT_ACCOUNT&resourceId=account-9001
-
-GET http://localhost:8080/audit?eventType=USER_LOGIN&from=2026-01-01T00:00:00Z&to=2026-12-31T23:59:59Z
-```
-
-### Verify the hash chain
-
-```http
-GET http://localhost:8080/audit/verify
-```
-
-### Export audit events
-
-```http
-GET http://localhost:8080/audit/export/actor/user-101
-
-GET http://localhost:8080/audit/export/resource/account-9001
-```
-
-### Retention and redaction
-
-```http
-POST http://localhost:8080/audit/retention/archive
-
-POST http://localhost:8080/audit/3/redact
-Content-Type: application/json
-
-["accountNumber"]
-```
-
-### Account-access compliance report
-
-```http
-GET http://localhost:8080/audit/compliance/access-report
-
-GET http://localhost:8080/audit/compliance/access-report?from=2026-01-01T00:00:00Z&to=2026-12-31T23:59:59Z
-```
-
-## 6. Design Choices
-
-- The server assigns a timestamp if the caller does not provide one. A caller-supplied timestamp is accepted.
-- A SHA-256 hash chain links each record to the previous record.
-- Payloads are converted to canonical JSON with sorted object keys.
-- An HMAC-SHA256 commitment is generated for the canonical payload using the configured secret.
-- The record hash covers the previous hash, sequence number, event ID, event fields, payload commitment, and timestamp.
-- Fields are length-prefixed before hashing to preserve field boundaries.
-- A chain-head row is locked using `SELECT ... FOR UPDATE` in the same transaction as the insert to serialize writers.
-- No general-purpose update or delete API is exposed for audit records.
-
-## 7. Assessment Coverage and Limitations
-
-### Scenario A
+## 3. Key Features
 
 - Audit event creation and storage.
-- Filtering and pagination.
-- SHA-256 hash-chain verification.
-- Tamper detection through hash-chain verification.
+- Unique event IDs and sequential record numbers.
+- Cryptographic SHA-256 hash-chain implementation.
+- HMAC-SHA256 payload commitments.
+- Audit event filtering and pagination.
+- Hash-chain integrity verification.
+- Detection of tampered audit records.
+- Retention-based record archiving.
+- Structured payload redaction.
+- Actor-based and resource-based audit exports.
+- Account-access compliance reporting.
+- HTTP Basic Authentication.
+- Role-based access protection.
+- Automated JUnit testing.
 
-### Scenario B
+## 4. Prerequisites
 
-- **Retention:** Expired records are marked as archived and excluded from normal queries while remaining available for chain verification.
-- **Structured Redaction:** Selected payload fields can be redacted without changing the existing record hash.
-- **Bulk Export:** Actor-based and resource-based exports include preceding chain records and chain metadata for verification.
-
-### Scenario C
-
-- The project includes an account-access audit reporting implementation.
-- The report groups matching account-access events by actor and account/resource.
-- Assumptions and design considerations for regulatory auditing are documented separately.
-
-### Limitations
-
-- H2 is used for the prototype database.
-- Production deployment requires secure secret management.
-- Independent verification of the original redacted payload commitment requires access to the appropriate HMAC secret.
-- Export bundles include preceding chain records, which may contain unrelated audit information.
-- Signed boundary checkpoints and Merkle proofs are not implemented.
-- Authentication, authorization, production key management, and external immutable checkpoints require further development.
-
-## 8. Testing
-
-The project includes two automated JUnit test classes.
-
-### AuditLogServiceTest.java
-
-Tests covering:
-
-1. Redaction without breaking the hash chain.
-2. Archiving expired records and excluding them from normal queries.
-3. Including archived records in hash-chain verification.
-4. Actor-based and resource-based exports with chain metadata.
-
-### HashingTest.java
-
-Two automated tests covering the hashing functionality.
-
-### Test Execution Summary
-
-Total automated test cases: 6
-
-AuditLogServiceTest.java: 4 passed
-
-HashingTest.java: 2 passed
-
-Total Passed: 6
-
-Failed: 0
-
-Test Result: All six automated JUnit test cases passed successfully.
-
-The automated tests use an in-memory H2 database to avoid modifying the local file-backed development database.
-
-Run the tests using **Run As → JUnit Test** in Eclipse, or use Maven:
-
-```bash
-mvn test
-```
-
-## 9. Direct Database Tamper Test
-
-The following procedure demonstrates hash-chain tamper detection. Perform it only against a test database or a backed-up database copy.
-
-1. Create audit events and verify that the chain reports `intact: true`.
-2. Stop the application.
-3. Open the H2 database using an H2-compatible SQL client.
-4. Execute:
-
-```sql
-UPDATE audit_event
-SET actor_id = 'tampered-user'
-WHERE sequence_no = 1;
-```
-
-5. Restart the application and call `/audit/verify`.
-6. Check the verification response for the first invalid sequence and the reported violation.
-
-## 10. Security and Production Considerations
-
-This project is a prototype and is not production-ready.
-
-Production deployment would require:
-
-- Authentication and role-based authorization.
-- Secure storage and rotation of HMAC secrets.
-- Restrictive database permissions.
-- Encryption-at-rest configuration.
-- External immutable checkpoints.
-- Backup and restore validation.
-- Monitoring, logging, and operational controls.
-
-## 11. AI Usage and Engineering Responsibility
-
-AI tools were used as development assistance during implementation, debugging, test preparation, and documentation.
-
-Generated suggestions and code were reviewed and modified where necessary. The developer is responsible for the final implementation, testing, validation, and submission. AI usage is documented separately in `docs/AI_USAGE_LOG.md`.
-
-## 12. Final Project Status
-
-The prototype demonstrates audit event creation, querying, hash-chain verification, retention, structured redaction, bulk export, and account-access reporting.
-
-The limitations listed above identify areas requiring further engineering before production deployment.# Audit Log Service — Java / Maven / H2
-
-## 1. Project Overview
-
-This project is a Java-based audit logging service developed for the audit-log assessment. It uses Spring Boot, Maven, and a local file-backed H2 database. PostgreSQL installation is not required.
-
-## 2. Requirements
+Install the following before running the application:
 
 - JDK 21
-- Eclipse IDE with Maven support (m2e)
+- Eclipse IDE with Maven support
+- Git
+- Postman (for manual API testing)
 - Internet access for Maven dependency downloads during the first build
 
-## 3. Import into Eclipse
+Verify Java installation:
+
+```bash
+java -version
+```
+
+Verify Maven installation:
+
+```bash
+mvn -version
+```
+
+## 5. Project Structure
+
+```text
+audit-log-java-h2/
+│
+├── src/
+│   ├── main/
+│   │   ├── java/
+│   │   │   └── com/example/auditlog/
+│   │   │       ├── config/
+│   │   │       │   └── SecurityConfig.java
+│   │   │       ├── controller/
+│   │   │       │   └── AuditLogController.java
+│   │   │       ├── service/
+│   │   │       │   ├── AuditLogService.java
+│   │   │       │   └── Hashing.java
+│   │   │       └── ...
+│   │   │
+│   │   └── resources/
+│   │       ├── application.yml
+│   │       ├── application.properties
+│   │       └── schema.sql
+│   │
+│   └── test/
+│       └── java/
+│           └── com/example/auditlog/
+│               ├── service/
+│               │   ├── AuditLogServiceTest.java
+│               │   └── HashingTest.java
+│               └── ...
+│
+├── docs/
+│   ├── AI_USAGE_LOG.md
+│   └── FINAL_ENGINEERING_SUMMARY.md
+│
+├── ATTESTATION.md
+├── README.md
+└── pom.xml
+```
+
+## 6. Import and Run the Application in Eclipse
 
 1. Extract the project ZIP file.
-2. In Eclipse, select **File → Import → Maven → Existing Maven Projects**.
-3. Select the extracted project folder containing `pom.xml`.
-4. Click **Finish** and wait for Maven dependencies to download.
-5. Configure the environment variables described in the Database and Security Configuration sections.
-6. Run `src/main/java/com/example/auditlog/AuditLogApplication.java`.
-7. The application runs at `http://localhost:8080`.
+2. Open Eclipse IDE.
+3. Select **File → Import → Maven → Existing Maven Projects**.
+4. Select the project folder containing `pom.xml`.
+5. Click **Finish**.
+6. Wait for Maven dependencies to download.
+7. Configure the required environment variables.
+8. Open `AuditLogApplication.java`.
+9. Right-click and select **Run As → Java Application**.
+10. The application starts on port 8080.
 
-## 4. Database Configuration
+Application URL:
+
+```text
+http://localhost:8080
+```
+
+## 7. Database Configuration
 
 The project uses a file-backed H2 database.
 
-- JDBC URL: `jdbc:h2:file:./data/auditdb`
-- Username: `sa`
-- Password: blank (local development configuration)
+Database configuration:
 
-### H2 Console
+```text
+JDBC URL: jdbc:h2:file:./data/auditdb;AUTO_SERVER=TRUE
+Username: sa
+Password: blank
+```
+
+### H2 Database Console
 
 The H2 Console is available at:
 
-`http://localhost:8080/h2-console`
+```text
+http://localhost:8080/h2-console
+```
 
-Use the JDBC URL and credentials listed above.
+Use the configured JDBC URL and credentials to connect.
 
 ### HMAC Secret Configuration
 
 The application uses the `AUDIT_REDACTION_SECRET` environment variable to generate HMAC-SHA256 payload commitments.
 
-Before running the application:
+Configure the following environment variable in Eclipse:
 
-1. In Eclipse, open **Run → Run Configurations**.
+1. Open **Run → Run Configurations**.
 2. Select the application run configuration.
 3. Open the **Environment** tab.
-4. Add a variable named `AUDIT_REDACTION_SECRET`.
-5. Set its value to a strong, locally generated secret.
-6. Apply the changes.
+4. Add the variable:
 
-Keep this secret private. Do not commit it to GitHub or include it in exported files.
+```text
+AUDIT_REDACTION_SECRET=your-strong-random-secret
+```
+
+5. Apply the changes and run the application.
+
+Keep this secret private. Never commit the actual secret to GitHub.
 
 A valid secret is required for operations that create new HMAC payload commitments.
 
 ### Security Configuration
 
-The API uses Spring Security with HTTP Basic Authentication.
+The application uses Spring Security with HTTP Basic Authentication.
 
-Configure these environment variables in the Eclipse run configuration:
+Configure these environment variables in Eclipse:
 
-- `AUDIT_SECURITY_USERNAME` — audit API username.
-- `AUDIT_SECURITY_PASSWORD` — strong private password.
+```text
+AUDIT_SECURITY_USERNAME=audituser
+AUDIT_SECURITY_PASSWORD=your-secure-password
+```
 
-The configured user is assigned the `AUDIT` role. Requests to `/audit/**` require authentication and this role.
+The configured user is assigned the `AUDIT` role.
+
+Requests to `/audit/**` require authentication and the appropriate role.
 
 The application uses BCrypt password encoding and stateless session management.
 
-Do not commit credentials to GitHub.
+Do not commit actual credentials to GitHub.
 
-## 5. API Examples
+## 8. Application Architecture
 
-### Create an audit event
+The application follows a layered architecture.
 
-```http
-POST http://localhost:8080/audit
-Content-Type: application/json
+### Controller Layer
 
+Responsible for:
+
+- Receiving HTTP requests.
+- Handling API endpoints.
+- Validating request data.
+- Returning API responses.
+
+### Service Layer
+
+Responsible for:
+
+- Creating audit events.
+- Maintaining hash-chain integrity.
+- Processing audit queries.
+- Archiving expired records.
+- Redacting payload fields.
+- Generating audit exports.
+- Producing account-access reports.
+- Verifying audit records.
+
+### Database Layer
+
+Responsible for storing:
+
+- Audit events.
+- Chain state.
+- Record sequence numbers.
+- Previous hashes.
+- Record hashes.
+- Payload commitments.
+- Archival status.
+
+### Security Layer
+
+Responsible for:
+
+- HTTP Basic Authentication.
+- Password encoding.
+- Role-based API access.
+- Stateless security configuration.
+
+## 9. API Endpoints
+
+Base URL:
+
+```text
+http://localhost:8080
+```
+
+All `/audit/**` API endpoints require valid Basic Authentication credentials and the `AUDIT` role.
+
+### 9.1 Create an Audit Event
+
+**Method:** POST
+
+**Endpoint:**
+
+```text
+/audit
+```
+
+Example request:
+
+```json
 {
   "eventType": "USER_LOGIN",
-  "actorId": "user-101",
-  "resourceType": "CLIENT_ACCOUNT",
-  "resourceId": "account-9001",
+  "actorId": "user001",
+  "resourceType": "ACCOUNT",
+  "resourceId": "acc001",
   "payload": {
-    "ipAddress": "192.0.2.10",
-    "result": "SUCCESS"
+    "action": "login",
+    "status": "SUCCESS"
   }
 }
 ```
 
-### Query and paginate audit events
+The endpoint creates a new audit event and adds it to the hash chain.
 
-```http
-GET http://localhost:8080/audit?actorId=user-101&page=0&size=20
+### 9.2 Retrieve Audit Events
 
-GET http://localhost:8080/audit?resourceType=CLIENT_ACCOUNT&resourceId=account-9001
+**Method:** GET
 
-GET http://localhost:8080/audit?eventType=USER_LOGIN&from=2026-01-01T00:00:00Z&to=2026-12-31T23:59:59Z
+**Endpoint:**
+
+```text
+/audit
 ```
 
-### Verify the hash chain
+Supported query parameters:
 
-```http
-GET http://localhost:8080/audit/verify
+- `actorId`
+- `resourceType`
+- `resourceId`
+- `eventType`
+- `from`
+- `to`
+- `page`
+- `size`
+
+Example:
+
+```text
+GET /audit?actorId=user001&page=0&size=10
 ```
 
-### Export audit events
+The API supports filtering and pagination.
 
-```http
-GET http://localhost:8080/audit/export/actor/user-101
+Page numbering starts from zero. Page size must be between 1 and 200.
 
-GET http://localhost:8080/audit/export/resource/account-9001
+### 9.3 Verify Hash-Chain Integrity
+
+**Method:** GET
+
+**Endpoint:**
+
+```text
+/audit/verify
 ```
 
-### Retention and redaction
+This endpoint verifies:
 
-```http
-POST http://localhost:8080/audit/retention/archive
+- Sequence continuity.
+- Previous-hash consistency.
+- Record-hash integrity.
+- Payload commitment integrity.
 
-POST http://localhost:8080/audit/3/redact
-Content-Type: application/json
+Example successful response:
 
-["accountNumber"]
+```json
+{
+  "intact": true,
+  "firstInvalidSequence": null,
+  "violation": null,
+  "recordsChecked": 2
+}
 ```
 
-### Account-access compliance report
+### 9.4 Export Audit Events by Actor
 
-```http
-GET http://localhost:8080/audit/compliance/access-report
+**Method:** GET
 
-GET http://localhost:8080/audit/compliance/access-report?from=2026-01-01T00:00:00Z&to=2026-12-31T23:59:59Z
+**Endpoint:**
+
+```text
+/audit/export/actor/{actorId}
 ```
 
-## 6. Design Choices
+Example:
 
-- The server assigns a timestamp if the caller does not provide one. A caller-supplied timestamp is accepted.
-- A SHA-256 hash chain links each record to the previous record.
-- Payloads are converted to canonical JSON with sorted object keys.
-- An HMAC-SHA256 commitment is generated for the canonical payload using the configured secret.
-- The record hash covers the previous hash, sequence number, event ID, event fields, payload commitment, and timestamp.
-- Fields are length-prefixed before hashing to preserve field boundaries.
-- A chain-head row is locked using `SELECT ... FOR UPDATE` in the same transaction as the insert to serialize writers.
-- No general-purpose update or delete API is exposed for audit records.
-- HTTP Basic Authentication protects the audit API, with role-based access restricted to the `AUDIT` role.
+```text
+GET /audit/export/actor/user001
+```
 
-## 7. Assessment Coverage and Limitations
+The export includes matching audit records and the required chain metadata for verification.
 
-### Scenario A
+### 9.5 Export Audit Events by Resource
+
+**Method:** GET
+
+**Endpoint:**
+
+```text
+/audit/export/resource/{resourceId}
+```
+
+Example:
+
+```text
+GET /audit/export/resource/acc001
+```
+
+The export includes matching records and chain information.
+
+**Export consideration:** The verifiable chain information can include records unrelated to the requested actor or resource. Review privacy implications before sharing exported information.
+
+### 9.6 Archive Expired Audit Records
+
+**Method:** POST
+
+**Endpoint:**
+
+```text
+/audit/retention/archive
+```
+
+The endpoint archives records older than the configured retention period.
+
+Default retention period:
+
+```text
+365 days
+```
+
+Archived records are excluded from normal queries but remain available for hash-chain verification.
+
+### 9.7 Redact Sensitive Payload Fields
+
+**Method:** POST
+
+**Endpoint:**
+
+```text
+/audit/{sequence}/redact
+```
+
+Example:
+
+```text
+POST /audit/2/redact
+```
+
+Request body:
+
+```json
+[
+  "status"
+]
+```
+
+The requested top-level payload fields are replaced with:
+
+```text
+[REDACTED]
+```
+
+The original payload commitment and record hash are preserved so that redaction does not break the existing hash chain.
+
+### 9.8 Generate Account-Access Compliance Report
+
+**Method:** GET
+
+**Endpoint:**
+
+```text
+/audit/compliance/access-report
+```
+
+Optional query parameters:
+
+- `from`
+- `to`
+
+Example:
+
+```text
+GET /audit/compliance/access-report?from=2026-01-01T00:00:00Z&to=2026-12-31T23:59:59Z
+```
+
+The report uses `ACCOUNT_ACCESS` events associated with `ACCOUNT` resources.
+
+It groups events by actor and account resource and provides:
+
+- Access count.
+- First access timestamp.
+- Last access timestamp.
+
+## 10. Hash-Chain Integrity
+
+The application uses a cryptographic hash chain to make audit records tamper-evident.
+
+Each audit record is linked to the previous record through its hash.
+
+Conceptual representation:
+
+```text
+Record 1
+   |
+   v
+Record 2
+   |
+   v
+Record 3
+   |
+   v
+Record 4
+```
+
+The record hash depends on the previous hash and the current record's relevant audit information.
+
+The implementation uses:
+
+- SHA-256 for record hashing.
+- HMAC-SHA256 for payload commitments.
+- Canonical JSON representation for consistent payload processing.
+- Sequence numbers to maintain record order.
+- Length-prefixed fields to preserve field boundaries.
+- Database locking to coordinate concurrent writers.
+
+If a record is modified without following the integrity rules, the verification endpoint can detect the inconsistency.
+
+## 11. Payload Redaction and Integrity
+
+Sensitive payload fields can be redacted without changing the original hash-chain commitment.
+
+The service uses an HMAC-based payload commitment to separate the integrity verification of the original payload from its displayed representation.
+
+During redaction:
+
+1. The requested top-level payload fields are identified.
+2. Their values are replaced with `[REDACTED]`.
+3. The original payload commitment is retained.
+4. The existing record hash remains unchanged.
+5. Hash-chain verification can still succeed.
+
+The current implementation supports top-level payload field redaction. It does not provide arbitrary nested-field redaction.
+
+## 12. Assessment Scenario Coverage
+
+### Scenario A — Core Audit Logging
+
+Implemented functionality:
 
 - Audit event creation and storage.
-- Filtering and pagination.
-- SHA-256 hash-chain verification.
-- Tamper detection through hash-chain verification.
+- Event retrieval.
+- Filtering by actor, resource, event type, and time.
+- Pagination.
+- SHA-256 hash-chain implementation.
+- Hash-chain integrity verification.
+- Tamper detection.
 
-### Scenario B
+### Scenario B — Retention and Privacy
 
-- **Retention:** Expired records are marked as archived and excluded from normal queries while remaining available for chain verification.
-- **Structured Redaction:** Selected payload fields can be redacted without changing the existing record hash.
-- **Bulk Export:** Actor-based and resource-based exports include preceding chain records and chain metadata for verification.
+Implemented functionality:
 
-### Scenario C
+- Retention-based record archiving.
+- Exclusion of archived records from normal queries.
+- Inclusion of archived records in integrity verification.
+- Structured payload redaction.
+- Actor-based audit exports.
+- Resource-based audit exports.
+- Export verification metadata.
 
-- The project includes an account-access audit reporting implementation.
-- The report groups matching account-access events by actor and account/resource.
-- Assumptions and design considerations for regulatory auditing are documented separately.
+### Scenario C — Compliance Reporting
 
-### Limitations
+Implemented functionality:
 
-- H2 is used for the prototype database.
-- Production deployment requires secure secret management.
-- Independent verification of the original redacted payload commitment requires access to the appropriate HMAC secret.
-- Export bundles include preceding chain records, which may contain unrelated audit information.
-- Signed boundary checkpoints and Merkle proofs are not implemented.
-- The current authentication implementation uses one in-memory user and requires a more complete user-management and authorization solution for production.
+- Account-access event filtering.
+- Grouping records by actor and account resource.
+- Access count calculation.
+- First and last access timestamps.
+- Date-range filtering.
 
-## 8. Testing
+The compliance-reporting implementation reflects the interpretation and assumptions used during development.
+
+## 13. Automated Testing
 
 The project includes three automated JUnit test classes.
 
-### AuditLogServiceTest.java
+### AuditLogServiceTest.java — 9 Tests
 
-Nine automated tests covering:
+1. `redactionDoesNotBreakHashChain`
+2. `expiredRecordsAreArchivedAndHiddenFromQueries`
+3. `archivedRecordsAreIncludedInVerification`
+4. `actorAndResourceExportsContainChainMetadata`
+5. `negativePageNumberIsRejected`
+6. `zeroPageSizeIsRejected`
+7. `pageSizeAbove200IsRejected`
+8. `tamperedRecordIsDetectedByVerification`
+9. `accountAccessReportGroupsEventsCorrectly`
 
-1. Redaction without breaking the hash chain.
-2. Archiving expired records and excluding them from normal queries.
-3. Including archived records in hash-chain verification.
-4. Actor-based and resource-based exports with chain metadata.
-5. Rejecting negative page numbers.
-6. Rejecting zero page size.
-7. Rejecting page sizes above 200.
-8. Detecting tampered records.
-9. Grouping account-access events correctly.
+### HashingTest.java — 2 Tests
 
-### HashingTest.java
+1. `sha256IsStable`
+2. `fieldBoundariesMatter`
 
-Two automated tests covering:
+### AuditSecurityTest.java — 4 Tests
 
-1. Field-boundary handling.
-2. SHA-256 hash stability.
-
-### AuditSecurityTest.java
-
-Four automated tests covering:
-
-1. Rejecting unauthenticated API requests.
-2. Allowing authenticated audit users.
-3. Rejecting blank event types.
-4. Rejecting requests with null payloads.
+1. `unauthenticatedUserCannotAccessAuditApi`
+2. `authenticatedUserCanAccessAuditApi`
+3. `blankEventTypeIsRejected`
+4. `nullPayloadIsRejected`
 
 ### Automated Test Execution Summary
 
-- AuditLogServiceTest.java: 9 passed
-- HashingTest.java: 2 passed
-- AuditSecurityTest.java: 4 passed
+| Test Class | Tests |
+|---|---:|
+| AuditLogServiceTest.java | 9 |
+| HashingTest.java | 2 |
+| AuditSecurityTest.java | 4 |
+| **Total** | **15** |
 
-**Total automated tests: 15**
+Reported local development test result:
 
-**Passed: 15**
-
-**Failed: 0**
+```text
+Tests run: 15
+Failures: 0
+Errors: 0
+```
 
 The automated tests use an in-memory H2 database to avoid modifying the local file-backed development database.
 
-Run the tests using **Run As → JUnit Test** in Eclipse, or use Maven:
+Run automated tests using Eclipse **Run As → JUnit Test**, or execute:
 
 ```bash
 mvn test
 ```
 
-### Manual API Testing Using Postman
+Run the test command locally to verify the current project state.
+
+## 14. Manual API Testing Using Postman
 
 The following API operations were manually tested using Postman against the running application.
 
-| Test | Expected result | Actual result |
+| Test | Expected Result | Actual Result |
 |---|---|---|
 | GET `/audit` without authentication | 401 Unauthorized | Passed |
-| GET `/audit` with authentication | 200 OK | Passed |
+| GET `/audit` with valid authentication | 200 OK | Passed |
 | POST `/audit` with valid data | 201 Created | Passed |
 | GET `/audit/verify` | Hash chain intact | Passed |
 | GET `/audit/export/actor/user001` | Actor export returned | Passed |
@@ -483,9 +613,9 @@ The following API operations were manually tested using Postman against the runn
 | POST `/audit/2/redact` | 200 OK | Passed |
 | GET `/audit/verify` after redaction | Hash chain remains intact | Passed |
 
-**Postman Redaction Validation**
+### Postman Redaction Validation
 
-A test audit event was created with the following payload:
+A test audit event was created with this payload:
 
 ```json
 {
@@ -511,14 +641,18 @@ The subsequent hash-chain verification returned:
 
 **Result:** Manual Postman validation confirmed successful authentication, event creation, querying, exports, payload redaction, and hash-chain verification.
 
-## 9. Direct Database Tamper Test
+Manual Postman checks are separate from the automated JUnit test methods.
 
-The following procedure demonstrates hash-chain tamper detection. Perform it only against a test database or a backed-up database copy.
+## 15. Direct Database Tamper Test
+
+The following procedure demonstrates hash-chain tamper detection.
+
+Perform this test only against a test database or a backed-up database copy.
 
 1. Create audit events and verify that the chain reports `intact: true`.
 2. Stop the application.
 3. Open the H2 database using an H2-compatible SQL client.
-4. Execute:
+4. Execute the following SQL:
 
 ```sql
 UPDATE audit_event
@@ -526,42 +660,161 @@ SET actor_id = 'tampered-user'
 WHERE sequence_no = 1;
 ```
 
-5. Restart the application and call `/audit/verify`.
-6. Check the verification response for the first invalid sequence and the reported violation.
+5. Restart the application.
+6. Call `/audit/verify`.
+7. Check the verification response for the first invalid sequence and the reported violation.
 
-## 10. Security and Production Considerations
+## 16. Security and Production Considerations
 
-This project is a prototype and is not production-ready.
+The project is an assessment prototype and is not production-ready.
 
-The prototype includes:
+### Implemented Security Features
 
 - HTTP Basic Authentication.
 - Role-based authorization for the audit API.
 - BCrypt password encoding.
 - Stateless session management.
-- Environment-based security credentials and HMAC secret configuration.
+- Environment-based security credentials.
+- Environment-based HMAC secret configuration.
+- Required authentication for audit API endpoints.
+
+### Production Improvements
 
 Production deployment would additionally require:
 
 - HTTPS.
 - A complete user-management and authorization system.
+- More granular resource-level access control.
 - Secure storage and rotation of HMAC secrets.
+- Rate limiting and request-size restrictions.
 - Restrictive database permissions.
 - Encryption-at-rest configuration.
 - External immutable checkpoints.
 - Backup and restore validation.
-- Monitoring, logging, and operational controls.
+- Monitoring and operational controls.
+- Additional security and authorization tests.
 
-## 11. AI Usage and Engineering Responsibility
+## 17. Design Decisions and Trade-offs
 
-AI tools were used as development assistance during implementation, debugging, test preparation, and documentation.
+### H2 Database
 
-Generated suggestions and code were reviewed and modified where necessary. The developer is responsible for the final implementation, testing, validation, and submission. AI usage is documented separately in `docs/AI_USAGE_LOG.md`.
+H2 was selected to keep the prototype easy to run without requiring an external database installation.
 
-## 12. Final Project Status
+### Hash-Chain Design
 
-The prototype demonstrates audit event creation, querying, hash-chain verification, retention, structured redaction, bulk export, account-access reporting, and API authentication.
+The hash chain provides tamper-evident record linking and supports integrity verification.
 
-Automated JUnit testing and manual Postman validation were performed.
+### Database Locking
 
-The limitations listed above identify areas requiring further engineering before production deployment.
+A singleton chain-state row is locked during record creation to coordinate sequence assignment and hash-chain updates.
+
+### Payload Commitments
+
+HMAC-SHA256 commitments allow displayed payload fields to be redacted while retaining the original integrity commitment.
+
+### Archiving
+
+Archiving hides expired records from normal queries while preserving them for verification.
+
+### Authentication
+
+Spring Security and HTTP Basic Authentication provide a simple authentication mechanism for the assessment prototype.
+
+## 18. Known Limitations and Future Improvements
+
+The following improvements would be appropriate before production deployment:
+
+- Replace in-memory authentication with a production identity provider.
+- Add granular resource-level authorization.
+- Add rate limiting and request-size limits.
+- Add additional validation for timestamps, date ranges, and payload sizes.
+- Extend redaction to nested payload fields if required.
+- Add more security tests for invalid credentials and unauthorized roles.
+- Add additional tests for export, archive, and redaction authorization.
+- Consider an external database for production use.
+- Define operational backup, monitoring, and recovery procedures.
+- Review export privacy requirements and access controls.
+- Implement external immutable checkpoints if required.
+
+## 19. AI Usage and Engineering Documentation
+
+The project includes the following supporting documentation:
+
+| File | Description |
+|---|---|
+| `ATTESTATION.md` | Individual work and authorship attestation |
+| `docs/AI_USAGE_LOG.md` | Summary of AI assistance and human review |
+| `docs/FINAL_ENGINEERING_SUMMARY.md` | Architecture, implementation, testing, decisions, and limitations |
+
+AI assistance was used during development for:
+
+- Requirement analysis and decomposition.
+- Architecture and implementation guidance.
+- Code development and debugging.
+- Test preparation and validation support.
+- Documentation preparation.
+
+Generated suggestions and code were reviewed and modified where necessary.
+
+The developer remains responsible for the final implementation, testing, validation, and submission.
+
+The AI usage log is a development summary, not a verbatim conversation transcript.
+
+## 20. Git Commands
+
+Check the current branch and working-tree status:
+
+```bash
+git status
+```
+
+Stage project changes:
+
+```bash
+git add .
+```
+
+Commit changes:
+
+```bash
+git commit -m "Update audit log service documentation"
+```
+
+Push changes to GitHub:
+
+```bash
+git push origin main
+```
+
+Check recent commits:
+
+```bash
+git log --oneline -5
+```
+
+## 21. GitHub Repository
+
+Repository:
+
+https://github.com/vdurgachittajallu123/audit-log-java-h2-eclipse
+
+## 22. Final Project Summary
+
+The Audit Log Service demonstrates a Spring Boot-based audit logging prototype with cryptographic hash-chain integrity, secure API access, event filtering, pagination, retention archiving, payload redaction, verifiable exports, and account-access compliance reporting.
+
+The project includes:
+
+- Java and Spring Boot implementation.
+- H2 database integration.
+- REST API endpoints.
+- SHA-256 and HMAC-SHA256 integrity mechanisms.
+- Spring Security authentication and authorization.
+- Automated JUnit tests.
+- Manual Postman validation.
+- Architecture and engineering documentation.
+- AI usage documentation.
+- Individual work attestation.
+
+The implementation addresses the three assessment scenarios and documents its design decisions, trade-offs, and production limitations.
+
+The prototype demonstrates the development process and engineering decisions required to build a tamper-evident audit logging service.
