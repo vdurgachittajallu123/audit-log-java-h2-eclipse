@@ -16,13 +16,17 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+
 @SpringBootTest(properties = {
-	    "spring.datasource.url=jdbc:h2:mem:auditlogtest;DB_CLOSE_DELAY=-1",
-	    "spring.datasource.driver-class-name=org.h2.Driver",
-	    "spring.sql.init.mode=always",
-	    "audit.retention.days=1",
-	    "audit.redaction.secret=TestSecretForAutomatedTests"
-	})
+    "spring.datasource.url=jdbc:h2:mem:auditlogtest;DB_CLOSE_DELAY=-1",
+    "spring.datasource.driver-class-name=org.h2.Driver",
+    "spring.sql.init.mode=always",
+    "audit.retention.days=1",
+    "audit.redaction.secret=TestSecretForAutomatedTests",
+    "audit.security.username=audituser",
+    "audit.security.password=TestOnlyPassword123!"
+})
+
 
 class AuditLogServiceTest {
 
@@ -184,4 +188,95 @@ class AuditLogServiceTest {
         assertEquals(1,
             ((List<?>) actorExport.get("chainRecords")).size());
     }
+    
+    @Test
+    void negativePageNumberIsRejected() {
+        assertThrows(IllegalArgumentException.class, () ->
+            service.query(
+                null, null, null, null,
+                null, null, -1, 50
+            )
+        );
+    }
+
+    @Test
+    void zeroPageSizeIsRejected() {
+        assertThrows(IllegalArgumentException.class, () ->
+            service.query(
+                null, null, null, null,
+                null, null, 0, 0
+            )
+        );
+    }
+
+    @Test
+    void pageSizeAbove200IsRejected() {
+        assertThrows(IllegalArgumentException.class, () ->
+            service.query(
+                null, null, null, null,
+                null, null, 0, 201
+            )
+        );
+    }
+    
+
+    @Test
+    void tamperedRecordIsDetectedByVerification() {
+
+        service.append(createEvent(
+            "test-user",
+            "ACC-TAMPER-1",
+            Instant.now(),
+            Map.of("action", "viewed")
+        ));
+
+        // Directly modify the stored record to simulate tampering.
+        jdbc.update(
+            "UPDATE audit_event SET record_hash=? WHERE sequence_no=1",
+            "tampered-hash"
+        );
+
+        Map<?, ?> verification =
+            mapper.convertValue(service.verify(), Map.class);
+
+        assertEquals(false, verification.get("intact"));
+        assertEquals("RECORD_CONTENT_HASH_MISMATCH",
+            verification.get("violation"));
+    }
+    
+
+    @Test
+    void accountAccessReportGroupsEventsCorrectly() {
+
+        service.append(createEvent(
+            "user-1",
+            "ACC-100",
+            Instant.parse("2026-01-10T10:00:00Z"),
+            Map.of("action", "viewed")
+        ));
+
+        service.append(createEvent(
+            "user-1",
+            "ACC-100",
+            Instant.parse("2026-01-11T10:00:00Z"),
+            Map.of("action", "updated")
+        ));
+
+        Map<String, Object> report =
+            service.accountAccessReport(null, null);
+
+        List<?> results = (List<?>) report.get("results");
+
+        assertEquals(1, results.size());
+
+        Map<?, ?> result = (Map<?, ?>) results.get(0);
+
+        assertEquals("user-1", result.get("actor_id"));
+        assertEquals("ACC-100", result.get("resource_id"));
+        assertEquals(2L,
+            ((Number) result.get("access_count")).longValue());
+    }
+
+
+
 }
