@@ -8,17 +8,20 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.httpBasic;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @SpringBootTest(properties = {
     "spring.datasource.url=jdbc:h2:mem:securitytest;DB_CLOSE_DELAY=-1",
     "spring.datasource.driver-class-name=org.h2.Driver",
     "spring.sql.init.mode=always",
     "audit.redaction.secret=TestSecretForAutomatedTests",
-    "audit.security.username=audituser",
-    "audit.security.password=TestOnlyPassword123!"
+    "audit.security.read.username=audituser",
+    "audit.security.read.password=ReadOnlyTest123!",
+    "audit.security.admin.username=auditadmin",
+    "audit.security.admin.password=AdminTest123!"
 })
 @AutoConfigureMockMvc
 class AuditSecurityTest {
@@ -33,13 +36,78 @@ class AuditSecurityTest {
     }
 
     @Test
-    void authenticatedUserCanAccessAuditApi() throws Exception {
+    void readOnlyUserCanViewAuditRecords() throws Exception {
         mockMvc.perform(get("/audit")
-                .with(httpBasic("audituser", "TestOnlyPassword123!"))
+                .with(httpBasic("audituser", "ReadOnlyTest123!"))
                 .accept(MediaType.APPLICATION_JSON))
             .andExpect(status().isOk());
     }
-    
+
+    @Test
+    void readOnlyUserCannotCreateAuditEvent() throws Exception {
+
+        String request = """
+            {
+                "eventType": "ACCOUNT_ACCESS",
+                "actorId": "test-user",
+                "resourceType": "ACCOUNT",
+                "resourceId": "ACC-101",
+                "payload": {
+                    "action": "viewed"
+                }
+            }
+            """;
+
+        mockMvc.perform(post("/audit")
+                .with(httpBasic("audituser", "ReadOnlyTest123!"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(request))
+            .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void readOnlyUserCannotExportAuditRecords() throws Exception {
+        mockMvc.perform(get("/audit/export/actor/test-user")
+                .with(httpBasic("audituser", "ReadOnlyTest123!")))
+            .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void readOnlyUserCannotArchiveAuditRecords() throws Exception {
+        mockMvc.perform(post("/audit/retention/archive")
+                .with(httpBasic("audituser", "ReadOnlyTest123!")))
+            .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void adminUserCanCreateAuditEvent() throws Exception {
+
+        String request = """
+            {
+                "eventType": "ACCOUNT_ACCESS",
+                "actorId": "admin-test-user",
+                "resourceType": "ACCOUNT",
+                "resourceId": "ACC-101",
+                "payload": {
+                    "action": "viewed"
+                }
+            }
+            """;
+
+        mockMvc.perform(post("/audit")
+                .with(httpBasic("auditadmin", "AdminTest123!"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(request))
+            .andExpect(status().isCreated());
+    }
+
+    @Test
+    void adminUserCanExportAuditRecords() throws Exception {
+        mockMvc.perform(get("/audit/export/actor/test-user")
+                .with(httpBasic("auditadmin", "AdminTest123!")))
+            .andExpect(status().isOk());
+    }
+
     @Test
     void blankEventTypeIsRejected() throws Exception {
 
@@ -55,16 +123,12 @@ class AuditSecurityTest {
             }
             """;
 
-        mockMvc.perform(
-                org.springframework.test.web.servlet.request.MockMvcRequestBuilders
-                    .post("/audit")
-                    .with(httpBasic("audituser", "TestOnlyPassword123!"))
-                    .contentType(MediaType.APPLICATION_JSON)
-                    .content(request)
-            )
+        mockMvc.perform(post("/audit")
+                .with(httpBasic("auditadmin", "AdminTest123!"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(request))
             .andExpect(status().isBadRequest());
     }
-    
 
     @Test
     void nullPayloadIsRejected() throws Exception {
@@ -79,15 +143,10 @@ class AuditSecurityTest {
             }
             """;
 
-        mockMvc.perform(
-                org.springframework.test.web.servlet.request.MockMvcRequestBuilders
-                    .post("/audit")
-                    .with(httpBasic("audituser", "TestOnlyPassword123!"))
-                    .contentType(MediaType.APPLICATION_JSON)
-                    .content(request)
-            )
+        mockMvc.perform(post("/audit")
+                .with(httpBasic("auditadmin", "AdminTest123!"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(request))
             .andExpect(status().isBadRequest());
     }
-
-
 }

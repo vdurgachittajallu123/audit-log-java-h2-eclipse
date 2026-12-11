@@ -6,6 +6,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.core.userdetails.User;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.security.core.userdetails.UserDetailsService;
@@ -13,16 +14,21 @@ import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.provisioning.InMemoryUserDetailsManager;
 import org.springframework.security.web.SecurityFilterChain;
-import org.springframework.security.config.http.SessionCreationPolicy;
 
 @Configuration
 public class SecurityConfig {
 
-    @Value("${audit.security.username}")
-    private String username;
+    @Value("${audit.security.read.username}")
+    private String readUsername;
 
-    @Value("${audit.security.password}")
-    private String password;
+    @Value("${audit.security.read.password}")
+    private String readPassword;
+
+    @Value("${audit.security.admin.username}")
+    private String adminUsername;
+
+    @Value("${audit.security.admin.password}")
+    private String adminPassword;
 
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http)
@@ -33,8 +39,14 @@ public class SecurityConfig {
             .sessionManagement(session -> session
                 .sessionCreationPolicy(SessionCreationPolicy.STATELESS))
             .authorizeHttpRequests(auth -> auth
-                .requestMatchers("/audit/**").hasRole("AUDIT")
-                .anyRequest().authenticated()
+                .requestMatchers(
+                    org.springframework.http.HttpMethod.GET,
+                    "/audit",
+                    "/audit/verify",
+                    "/audit/compliance/access-report"
+                ).hasAnyRole("AUDIT_READ", "AUDIT_ADMIN")
+                .requestMatchers("/audit/**").hasRole("AUDIT_ADMIN")
+                .anyRequest().denyAll()
             )
             .httpBasic(Customizer.withDefaults());
 
@@ -45,20 +57,28 @@ public class SecurityConfig {
     public UserDetailsService userDetailsService(
             PasswordEncoder passwordEncoder) {
 
-        if (username == null || username.isBlank()
-                || password == null || password.isBlank()) {
+        if (readUsername == null || readUsername.isBlank()
+                || readPassword == null || readPassword.isBlank()
+                || adminUsername == null || adminUsername.isBlank()
+                || adminPassword == null || adminPassword.isBlank()) {
             throw new IllegalStateException(
-                "Audit security username and password must be configured."
+                "Both audit read and admin credentials must be configured."
             );
         }
 
-        UserDetails auditUser = User.builder()
-            .username(username)
-            .password(passwordEncoder.encode(password))
-            .roles("AUDIT")
+        UserDetails readUser = User.builder()
+            .username(readUsername)
+            .password(passwordEncoder.encode(readPassword))
+            .roles("AUDIT_READ")
             .build();
 
-        return new InMemoryUserDetailsManager(auditUser);
+        UserDetails adminUser = User.builder()
+            .username(adminUsername)
+            .password(passwordEncoder.encode(adminPassword))
+            .roles("AUDIT_READ", "AUDIT_ADMIN")
+            .build();
+
+        return new InMemoryUserDetailsManager(readUser, adminUser);
     }
 
     @Bean

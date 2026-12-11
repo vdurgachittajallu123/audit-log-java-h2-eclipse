@@ -27,7 +27,7 @@ public class AuditLogService {
     @Value("${audit.retention.days:365}")
     private int retentionDays;
 
-    @Value("${audit.redaction.secret:}")
+    @Value("${audit.redaction.secret}")
     private String redactionSecret;
 
     public AuditLogService(JdbcTemplate jdbc, ObjectMapper mapper) {

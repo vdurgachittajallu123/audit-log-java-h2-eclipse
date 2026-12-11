@@ -23,8 +23,10 @@ import static org.junit.jupiter.api.Assertions.*;
     "spring.sql.init.mode=always",
     "audit.retention.days=1",
     "audit.redaction.secret=TestSecretForAutomatedTests",
-    "audit.security.username=audituser",
-    "audit.security.password=TestOnlyPassword123!"
+    "audit.security.read.username=audituser",
+    "audit.security.read.password=ReadOnlyTest123!",
+    "audit.security.admin.username=auditadmin",
+    "audit.security.admin.password=AdminTest123!"
 })
 
 

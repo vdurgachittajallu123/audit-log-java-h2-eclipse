@@ -8,12 +8,14 @@ spring:
     username: sa
     password:
     driver-class-name: org.h2.Driver
+
   sql:
     init:
       mode: always
+
   h2:
     console:
-      enabled: true
+      enabled: false
       path: /h2-console
 
 audit:
