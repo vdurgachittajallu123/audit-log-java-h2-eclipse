@@ -7,13 +7,13 @@
 **Assignment:** Build an AI-Assisted Software Engineering System — Audit Log Service  
 **Start Date:** 2026-12-08  
 **Submission Date:** 2026-12-10  
-**Review / Update Date:** 2026-12-11  
+**Review / Update Date:** 2026-12-13  
 
 ## 2. Repository Information
 
 **GitHub Repository:** https://github.com/vdurgachittajallu123/audit-log-java-h2-eclipse  
 **Branch:** main  
-**Reviewed Commit ID:** c36b67bcfeb604d8879db3471e226744479e2cd8
+**Reviewed Commit ID:** 2ae52cd87de6ea2502716be162c7a3845c7ab5b1
 
 The commit ID identifies the exact version of the project covered by this attestation.
 
@@ -38,6 +38,7 @@ The Audit Log Service includes the following implemented capabilities:
 - Account access compliance reporting.
 - Role-based access control using READ and ADMIN users.
 - BCrypt password encoding.
+- Idempotency-key-based duplicate request protection for audit event creation.
 
 ## 5. Evidence and Claim Mapping
 
@@ -131,4 +132,4 @@ I have reviewed and validated the submitted implementation to the best of my abi
 I confirm that the project documentation and AI usage log honestly reflect the development process and the assistance received.
 
 **Name:** Venkata Durga Chittajallu  
-**Date:** 2026-12-11
+**Date:** 2026-12-13
