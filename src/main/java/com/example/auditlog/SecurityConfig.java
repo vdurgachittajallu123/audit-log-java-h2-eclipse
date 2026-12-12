@@ -4,6 +4,7 @@ package com.example.auditlog;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpMethod;
 import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
@@ -39,13 +40,20 @@ public class SecurityConfig {
             .sessionManagement(session -> session
                 .sessionCreationPolicy(SessionCreationPolicy.STATELESS))
             .authorizeHttpRequests(auth -> auth
+
+                // Read-only endpoints
                 .requestMatchers(
-                    org.springframework.http.HttpMethod.GET,
+                    HttpMethod.GET,
                     "/audit",
                     "/audit/verify",
                     "/audit/compliance/access-report"
                 ).hasAnyRole("AUDIT_READ", "AUDIT_ADMIN")
-                .requestMatchers("/audit/**").hasRole("AUDIT_ADMIN")
+
+                // All other audit operations require ADMIN
+                .requestMatchers("/audit/**")
+                    .hasRole("AUDIT_ADMIN")
+
+                // Deny all other endpoints
                 .anyRequest().denyAll()
             )
             .httpBasic(Customizer.withDefaults());
@@ -61,8 +69,21 @@ public class SecurityConfig {
                 || readPassword == null || readPassword.isBlank()
                 || adminUsername == null || adminUsername.isBlank()
                 || adminPassword == null || adminPassword.isBlank()) {
+
             throw new IllegalStateException(
                 "Both audit read and admin credentials must be configured."
+            );
+        }
+
+        if (readUsername.equals(adminUsername)) {
+            throw new IllegalStateException(
+                "READ and ADMIN usernames must be different."
+            );
+        }
+
+        if (readPassword.equals(adminPassword)) {
+            throw new IllegalStateException(
+                "READ and ADMIN passwords must be different."
             );
         }
 
@@ -78,11 +99,14 @@ public class SecurityConfig {
             .roles("AUDIT_READ", "AUDIT_ADMIN")
             .build();
 
-        return new InMemoryUserDetailsManager(readUser, adminUser);
+        return new InMemoryUserDetailsManager(
+            readUser,
+            adminUser
+        );
     }
 
     @Bean
     public PasswordEncoder passwordEncoder() {
-        return new BCryptPasswordEncoder();
+        return new BCryptPasswordEncoder(12);
     }
 }

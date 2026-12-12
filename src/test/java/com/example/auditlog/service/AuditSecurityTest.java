@@ -96,6 +96,7 @@ class AuditSecurityTest {
 
         mockMvc.perform(post("/audit")
                 .with(httpBasic("auditadmin", "AdminTest123!"))
+                .header("Idempotency-Key", "admin-test-key")
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(request))
             .andExpect(status().isCreated());

@@ -1,9 +1,11 @@
-
 package com.example.auditlog.api;
 
 import com.example.auditlog.service.AuditLogService;
+import com.example.auditlog.service.AppendResult;
 
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
 
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpStatus;
@@ -24,14 +26,22 @@ public class AuditController {
         this.service = service;
     }
 
-    // SCENARIO 1: Create a new audit event
+    // SCENARIO 1: Create an audit event with duplicate-request protection
     @PostMapping
     public ResponseEntity<AuditEventResponse> append(
-            @Valid @RequestBody CreateAuditEventRequest request) {
+            @Valid @RequestBody CreateAuditEventRequest request,
+            @RequestHeader("Idempotency-Key")
+            @NotBlank
+            @Size(max = 100)
+            String idempotencyKey) {
+
+        AppendResult result = service.append(request, idempotencyKey);
 
         return ResponseEntity
-                .status(HttpStatus.CREATED)
-                .body(service.append(request));
+                .status(result.created()
+                        ? HttpStatus.CREATED
+                        : HttpStatus.OK)
+                .body(result.response());
     }
 
     // SCENARIO 1: Query audit events
@@ -41,85 +51,60 @@ public class AuditController {
             @RequestParam(required = false) String resourceType,
             @RequestParam(required = false) String resourceId,
             @RequestParam(required = false) String eventType,
-
             @RequestParam(required = false)
             @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME)
             Instant from,
-
             @RequestParam(required = false)
             @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME)
             Instant to,
-
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "50") int size) {
 
-        return service.query(
-                actorId,
-                resourceType,
-                resourceId,
-                eventType,
-                from,
-                to,
-                page,
-                size
-        );
+        return service.query(actorId, resourceType, resourceId,
+                eventType, from, to, page, size);
     }
 
-    // SCENARIO 1: Verify the complete hash chain
     @GetMapping("/verify")
     public VerificationResponse verify() {
         return service.verify();
     }
 
-    // SCENARIO 2: Export records by actor
     @GetMapping("/export/actor/{actorId}")
     public Map<String, Object> exportActor(
             @PathVariable String actorId) {
-
         return service.exportActor(actorId);
     }
 
-    // SCENARIO 2: Export records by resource
     @GetMapping("/export/resource/{resourceId}")
     public Map<String, Object> exportResource(
             @PathVariable String resourceId) {
-
         return service.exportResource(resourceId);
     }
 
-    // SCENARIO 2: Archive expired records
     @PostMapping("/retention/archive")
     public Map<String, Object> archiveExpired() {
-
         int count = service.archiveExpired();
-
         return Map.of(
                 "archivedRecords", count,
                 "message", "Expired records archived successfully"
         );
     }
 
-    // SCENARIO 2: Redact selected payload fields
     @PostMapping("/{sequence}/redact")
     public AuditEventResponse redact(
             @PathVariable long sequence,
             @RequestBody List<String> fields) {
-
         return service.redactPayload(sequence, fields);
     }
 
-    // SCENARIO 3: Generate account access compliance report
     @GetMapping("/compliance/access-report")
     public Map<String, Object> accountAccessReport(
-
             @RequestParam(required = false)
             @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME)
             Instant from,
-
             @RequestParam(required = false)
             @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME)
             Instant to) {
-
         return service.accountAccessReport(from, to);
     }
 }

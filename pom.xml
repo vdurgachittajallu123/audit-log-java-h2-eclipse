@@ -4,6 +4,7 @@
          xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
 
     <modelVersion>4.0.0</modelVersion>
+
     <parent>
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-starter-parent</artifactId>
@@ -14,6 +15,7 @@
     <groupId>com.example</groupId>
     <artifactId>audit-log-service</artifactId>
     <version>1.0.0</version>
+
     <name>audit-log-service</name>
     <description>Audit Log Service</description>
 
@@ -61,7 +63,7 @@
             <scope>test</scope>
         </dependency>
 
-        <!-- Spring Security test support for authentication and authorization tests -->
+        <!-- Spring Security Test -->
         <dependency>
             <groupId>org.springframework.security</groupId>
             <artifactId>spring-security-test</artifactId>

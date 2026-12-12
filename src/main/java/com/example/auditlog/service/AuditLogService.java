@@ -9,10 +9,14 @@ import org.springframework.jdbc.core.*;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.util.*;
 
 @Service
@@ -35,25 +39,90 @@ public class AuditLogService {
         this.mapper = mapper;
     }
 
-    // SCENARIO 1: Append a new audit event
+    // SCENARIO 1: Append with idempotency protection.
     @Transactional
-    public AuditEventResponse append(CreateAuditEventRequest r) {
+    public AppendResult append(
+        CreateAuditEventRequest r,
+        String idempotencyKey
+    ) {
 
+        if (idempotencyKey == null || idempotencyKey.isBlank()
+                || idempotencyKey.length() > 100) {
+            throw new IllegalArgumentException(
+                "Idempotency key must contain 1 to 100 characters"
+            );
+        }
+
+        // Lock the chain head to serialize append operations.
         Head h = jdbc.queryForObject(
             "SELECT last_sequence,last_hash FROM chain_state WHERE id=1 FOR UPDATE",
             (rs, n) -> new Head(rs.getLong(1), rs.getString(2))
         );
 
+        String payload = CanonicalJson.canonicalize(r.payload(), mapper);
+
+        // Build a stable fingerprint from the complete request.
+        Map<String, Object> requestData = new LinkedHashMap<>();
+        requestData.put("eventType", r.eventType());
+        requestData.put("actorId", r.actorId());
+        requestData.put("resourceType", r.resourceType());
+        requestData.put("resourceId", r.resourceId());
+        requestData.put("payload", r.payload());
+        requestData.put("timestamp", r.timestamp());
+
+        String fingerprint;
+
+        try {
+            String canonicalRequest =
+                CanonicalJson.canonicalize(requestData, mapper);
+
+            byte[] digest = MessageDigest.getInstance("SHA-256")
+                .digest(canonicalRequest.getBytes(StandardCharsets.UTF_8));
+
+            fingerprint = HexFormat.of().formatHex(digest);
+
+        } catch (Exception e) {
+            throw new IllegalStateException(
+                "Unable to create request fingerprint", e
+            );
+        }
+
+        // Check whether this idempotency key was already used.
+        List<String> existingFingerprints = jdbc.query(
+            "SELECT idempotency_fingerprint FROM audit_event " +
+            "WHERE idempotency_key=?",
+            (rs, n) -> rs.getString(1),
+            idempotencyKey
+        );
+
+        if (!existingFingerprints.isEmpty()) {
+
+            if (!fingerprint.equals(existingFingerprints.get(0))) {
+                throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Idempotency-Key already used with different request data"
+                );
+            }
+
+            AuditEventResponse existing = jdbc.queryForObject(
+                "SELECT * FROM audit_event WHERE idempotency_key=?",
+                eventMapper(),
+                idempotencyKey
+            );
+
+            return new AppendResult(existing, false);
+        }
+
+        // Create a new audit event.
         long seq = h.sequence + 1;
         String id = UUID.randomUUID().toString();
 
-        Instant ts = (r.timestamp() == null ? Instant.now() : r.timestamp())
-            .truncatedTo(ChronoUnit.MICROS);
+        Instant ts = (r.timestamp() == null
+            ? Instant.now()
+            : r.timestamp()).truncatedTo(ChronoUnit.MICROS);
 
-        String payload = CanonicalJson.canonicalize(r.payload(), mapper);
         String time = ts.toString();
 
-        // Create a keyed commitment to the original payload.
         String commitment = Hashing.payloadCommitment(
             payload, redactionSecret
         );
@@ -66,11 +135,12 @@ public class AuditLogService {
         jdbc.update(
             "INSERT INTO audit_event(sequence_no,event_id,event_type,actor_id," +
             "resource_type,resource_id,payload_json,occurred_at,previous_hash," +
-            "record_hash,payload_commitment,archived) " +
-            "VALUES(?,?,?,?,?,?,?,?,?,?,?,FALSE)",
+            "record_hash,payload_commitment,archived,idempotency_key," +
+            "idempotency_fingerprint) VALUES(?,?,?,?,?,?,?,?,?,?,?,FALSE,?,?)",
             seq, id, r.eventType(), r.actorId(),
             r.resourceType(), r.resourceId(), payload,
-            Timestamp.from(ts), h.hash, hash, commitment
+            Timestamp.from(ts), h.hash, hash, commitment,
+            idempotencyKey, fingerprint
         );
 
         jdbc.update(
@@ -78,13 +148,21 @@ public class AuditLogService {
             seq, hash
         );
 
-        return new AuditEventResponse(
+        AuditEventResponse response = new AuditEventResponse(
             seq, id, r.eventType(), r.actorId(), r.resourceType(),
             r.resourceId(), r.payload(), ts, h.hash, hash, false
         );
+
+        return new AppendResult(response, true);
     }
 
-    // SCENARIO 1: Query audit events
+    // Backward compatibility for existing tests and service callers.
+    @Transactional
+    public AuditEventResponse append(CreateAuditEventRequest r) {
+        return append(r, UUID.randomUUID().toString()).response();
+    }
+
+    // SCENARIO 1: Query audit events.
     public List<AuditEventResponse> query(
         String actor,
         String rt,
@@ -142,7 +220,7 @@ public class AuditLogService {
         }
     }
 
-    // SCENARIO 1 and 2: Verify all records, including archived records.
+    // Verify all records, including archived records.
     @Transactional(readOnly = true)
     public VerificationResponse verify() {
 
@@ -170,7 +248,6 @@ public class AuditLogService {
 
             String calculatedHash;
 
-            // New records use the immutable payload commitment.
             if (e.commitment != null && !e.commitment.isBlank()) {
 
                 calculatedHash = Hashing.hashRecordWithCommitment(
@@ -179,7 +256,6 @@ public class AuditLogService {
                 );
 
             } else {
-                // Backward compatibility for older Scenario 1 records.
                 calculatedHash = Hashing.hashRecord(
                     e.prev, e.seq, e.id, e.type, e.actor,
                     e.rt, e.rid, e.payload, e.time.toString()
@@ -201,7 +277,7 @@ public class AuditLogService {
         );
     }
 
-    // SCENARIO 2: Export records by actor.
+    // Export records by actor.
     public Map<String, Object> exportActor(String actor) {
 
         List<Map<String, Object>> rows = jdbc.query(
@@ -213,7 +289,7 @@ public class AuditLogService {
         return bundle("actorId", actor, rows);
     }
 
-    // SCENARIO 2: Export records by resource.
+    // Export records by resource.
     public Map<String, Object> exportResource(String rid) {
 
         List<Map<String, Object>> rows = jdbc.query(
@@ -225,7 +301,7 @@ public class AuditLogService {
         return bundle("resourceId", rid, rows);
     }
 
-    // SCENARIO 2: Build a self-contained chain export.
+    // Build a self-contained chain export.
     private Map<String, Object> bundle(
         String field,
         String value,
@@ -258,8 +334,6 @@ public class AuditLogService {
             );
         }
 
-        // Includes preceding records so the recipient can
-        // independently recalculate the chain through the last match.
         b.put("chainRecords", chainRecords);
 
         b.put(
@@ -279,7 +353,7 @@ public class AuditLogService {
         return b;
     }
 
-    // SCENARIO 2: Archive records older than the retention period.
+    // Archive records older than the retention period.
     @Transactional
     public int archiveExpired() {
 
@@ -300,7 +374,7 @@ public class AuditLogService {
         );
     }
 
-    // SCENARIO 2: Redact selected top-level payload fields.
+    // Redact selected top-level payload fields.
     @Transactional
     public AuditEventResponse redactPayload(
         long sequence,
@@ -356,7 +430,6 @@ public class AuditLogService {
         String updatedPayload =
             CanonicalJson.canonicalize(payload, mapper);
 
-        // The original commitment and record hash remain unchanged.
         jdbc.update(
             "UPDATE audit_event SET payload_json=? WHERE sequence_no=?",
             updatedPayload, sequence
@@ -369,8 +442,7 @@ public class AuditLogService {
         );
     }
 
-    // SCENARIO 3: Basic account-access compliance report.
-    // Assumption: ACCOUNT_ACCESS events use resourceType ACCOUNT.
+    // Basic account-access compliance report.
     @Transactional(readOnly = true)
     public Map<String, Object> accountAccessReport(
         Instant from,
@@ -411,14 +483,16 @@ public class AuditLogService {
         report.put("generatedAt", Instant.now().toString());
         report.put("from", from);
         report.put("to", to);
-        report.put("assumption",
-            "Only ACCOUNT_ACCESS events with resourceType ACCOUNT are included.");
+        report.put(
+            "assumption",
+            "Only ACCOUNT_ACCESS events with resourceType ACCOUNT are included."
+        );
         report.put("results", results);
 
         return report;
     }
 
-    // Map database rows for independently verifiable exports.
+    // Map database rows for exports.
     private RowMapper<Map<String, Object>> exportMapper() {
 
         return (rs, n) -> {
