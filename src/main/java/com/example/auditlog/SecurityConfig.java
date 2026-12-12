@@ -75,12 +75,21 @@ public class SecurityConfig {
             );
         }
 
-        if (readUsername.equals(adminUsername)) {
+        // READ and ADMIN usernames must be different
+        if (readUsername.equalsIgnoreCase(adminUsername)) {
             throw new IllegalStateException(
                 "READ and ADMIN usernames must be different."
             );
         }
 
+        // Both passwords must contain at least 12 characters
+        if (readPassword.length() < 12 || adminPassword.length() < 12) {
+            throw new IllegalStateException(
+                "Both audit passwords must contain at least 12 characters."
+            );
+        }
+
+        // READ and ADMIN passwords must be different
         if (readPassword.equals(adminPassword)) {
             throw new IllegalStateException(
                 "READ and ADMIN passwords must be different."

@@ -1,3 +1,4 @@
+
 package com.example.auditlog.api;
 
 import java.time.Instant;
@@ -14,5 +15,6 @@ public record AuditEventResponse(
         Instant timestamp,
         String previousHash,
         String recordHash,
+        String payloadIntegrity,
         boolean archived) {
 }

@@ -4,13 +4,15 @@
 
 Scenario A covers audit event creation, storage, querying, pagination, and tamper detection using a SHA-256 hash chain.
 
-The prototype uses Java Spring Boot, Maven, and an H2 database.
+The prototype uses Java 21, Spring Boot, Maven, Spring Security, and an H2 database.
 
 ## 2. Audit Event Creation
 
 The service provides an endpoint to create audit events:
 
 `POST /audit`
+
+Event creation requires an `Idempotency-Key` request header.
 
 Each audit event contains:
 
@@ -24,10 +26,14 @@ Each audit event contains:
 - Event timestamp.
 - Previous record hash.
 - Current record hash.
+- Payload commitment.
+- Payload integrity value.
 
 The service assigns a timestamp when the caller does not provide one.
 
 Payloads are converted into canonical JSON before generating their HMAC-SHA256 commitments.
+
+The idempotency key prevents duplicate event creation when a client retries the same request. Reusing the same key with a different request returns a conflict.
 
 ## 3. Audit Event Querying
 
@@ -70,10 +76,14 @@ The verification operation checks:
 
 - Sequence continuity.
 - Previous-hash consistency.
+- Current stored payload integrity using HMAC-SHA256.
 - Record-content hash validity.
+- Final chain-state consistency.
 - Integrity of the complete chain, including archived records.
 
-If a stored record is modified, the verification operation can identify the affected sequence and report an integrity violation.
+The original payload commitment remains unchanged during redaction. The separate payload integrity value tracks the currently stored payload.
+
+If a stored record or payload is modified, the verification operation can identify the affected sequence and report an integrity violation.
 
 ## 6. Validation
 
@@ -83,6 +93,12 @@ The project includes automated tests covering:
 - Retention and archived-record handling.
 - Verification of archived records.
 - Actor-based and resource-based export metadata.
+- Pagination validation.
+- Tampered record detection.
+- Tampered payload detection.
+- Tampered chain-state detection.
+- Idempotency behavior.
+- Account-access reporting.
 
 A separate manual tamper test is documented in the project README.
 
@@ -97,6 +113,4 @@ A separate manual tamper test is documented in the project README.
 
 ## 8. Summary
 
-Scenario A provides a working audit logging prototype with event creation, filtering, pagination, SHA-256 hash-chain verification, and tamper detection.
-
-The
+Scenario A provides an audit logging prototype with event creation, idempotency protection, filtering, pagination, SHA-256 hash-chain verification, payload-integrity verification, and tamper detection.

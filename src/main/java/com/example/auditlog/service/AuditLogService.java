@@ -1,17 +1,15 @@
-
 package com.example.auditlog.service;
 
 import com.example.auditlog.api.*;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
-
 import org.springframework.jdbc.core.*;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
-
+import jakarta.annotation.PostConstruct;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -39,12 +37,29 @@ public class AuditLogService {
         this.mapper = mapper;
     }
 
-    // SCENARIO 1: Append with idempotency protection.
+    @PostConstruct
+    public void validateRedactionSecret() {
+        if (redactionSecret == null || redactionSecret.isBlank()) {
+            throw new IllegalStateException(
+                "AUDIT_REDACTION_SECRET must not be empty."
+            );
+        }
+
+        byte[] secretBytes =
+            redactionSecret.getBytes(StandardCharsets.UTF_8);
+
+        if (secretBytes.length < 32) {
+            throw new IllegalStateException(
+                "AUDIT_REDACTION_SECRET must contain at least 32 bytes."
+            );
+        }
+    }
+
+    // Append an audit event with idempotency protection.
     @Transactional
     public AppendResult append(
-        CreateAuditEventRequest r,
-        String idempotencyKey
-    ) {
+            CreateAuditEventRequest r,
+            String idempotencyKey) {
 
         if (idempotencyKey == null || idempotencyKey.isBlank()
                 || idempotencyKey.length() > 100) {
@@ -53,15 +68,18 @@ public class AuditLogService {
             );
         }
 
-        // Lock the chain head to serialize append operations.
         Head h = jdbc.queryForObject(
-            "SELECT last_sequence,last_hash FROM chain_state WHERE id=1 FOR UPDATE",
-            (rs, n) -> new Head(rs.getLong(1), rs.getString(2))
+            "SELECT last_sequence,last_hash FROM chain_state " +
+            "WHERE id=1 FOR UPDATE",
+            (rs, n) -> new Head(
+                rs.getLong(1),
+                rs.getString(2)
+            )
         );
 
-        String payload = CanonicalJson.canonicalize(r.payload(), mapper);
+        String payload =
+            CanonicalJson.canonicalize(r.payload(), mapper);
 
-        // Build a stable fingerprint from the complete request.
         Map<String, Object> requestData = new LinkedHashMap<>();
         requestData.put("eventType", r.eventType());
         requestData.put("actorId", r.actorId());
@@ -77,7 +95,9 @@ public class AuditLogService {
                 CanonicalJson.canonicalize(requestData, mapper);
 
             byte[] digest = MessageDigest.getInstance("SHA-256")
-                .digest(canonicalRequest.getBytes(StandardCharsets.UTF_8));
+                .digest(
+                    canonicalRequest.getBytes(StandardCharsets.UTF_8)
+                );
 
             fingerprint = HexFormat.of().formatHex(digest);
 
@@ -87,7 +107,6 @@ public class AuditLogService {
             );
         }
 
-        // Check whether this idempotency key was already used.
         List<String> existingFingerprints = jdbc.query(
             "SELECT idempotency_fingerprint FROM audit_event " +
             "WHERE idempotency_key=?",
@@ -113,7 +132,6 @@ public class AuditLogService {
             return new AppendResult(existing, false);
         }
 
-        // Create a new audit event.
         long seq = h.sequence + 1;
         String id = UUID.randomUUID().toString();
 
@@ -127,52 +145,87 @@ public class AuditLogService {
             payload, redactionSecret
         );
 
+        // Initially, integrity matches the original payload commitment.
+        String integrity = Hashing.payloadCommitment(
+            payload, redactionSecret
+        );
+
         String hash = Hashing.hashRecordWithCommitment(
-            h.hash, seq, id, r.eventType(), r.actorId(),
-            r.resourceType(), r.resourceId(), commitment, time
+            h.hash,
+            seq,
+            id,
+            r.eventType(),
+            r.actorId(),
+            r.resourceType(),
+            r.resourceId(),
+            commitment,
+            time
         );
 
         jdbc.update(
-            "INSERT INTO audit_event(sequence_no,event_id,event_type,actor_id," +
-            "resource_type,resource_id,payload_json,occurred_at,previous_hash," +
-            "record_hash,payload_commitment,archived,idempotency_key," +
-            "idempotency_fingerprint) VALUES(?,?,?,?,?,?,?,?,?,?,?,FALSE,?,?)",
-            seq, id, r.eventType(), r.actorId(),
-            r.resourceType(), r.resourceId(), payload,
-            Timestamp.from(ts), h.hash, hash, commitment,
-            idempotencyKey, fingerprint
+            "INSERT INTO audit_event(" +
+            "sequence_no,event_id,event_type,actor_id," +
+            "resource_type,resource_id,payload_json,occurred_at," +
+            "previous_hash,record_hash,payload_commitment," +
+            "payload_integrity,archived,idempotency_key," +
+            "idempotency_fingerprint) " +
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,FALSE,?,?)",
+            seq,
+            id,
+            r.eventType(),
+            r.actorId(),
+            r.resourceType(),
+            r.resourceId(),
+            payload,
+            Timestamp.from(ts),
+            h.hash,
+            hash,
+            commitment,
+            integrity,
+            idempotencyKey,
+            fingerprint
         );
 
         jdbc.update(
             "UPDATE chain_state SET last_sequence=?,last_hash=? WHERE id=1",
-            seq, hash
+            seq,
+            hash
         );
 
         AuditEventResponse response = new AuditEventResponse(
-            seq, id, r.eventType(), r.actorId(), r.resourceType(),
-            r.resourceId(), r.payload(), ts, h.hash, hash, false
+            seq,
+            id,
+            r.eventType(),
+            r.actorId(),
+            r.resourceType(),
+            r.resourceId(),
+            r.payload(),
+            ts,
+            h.hash,
+            hash,
+            integrity,
+            false
         );
 
         return new AppendResult(response, true);
     }
 
-    // Backward compatibility for existing tests and service callers.
+    // Backward compatibility for existing service callers.
     @Transactional
     public AuditEventResponse append(CreateAuditEventRequest r) {
         return append(r, UUID.randomUUID().toString()).response();
     }
 
-    // SCENARIO 1: Query audit events.
+    // Query audit events.
     public List<AuditEventResponse> query(
-        String actor,
-        String rt,
-        String rid,
-        String type,
-        Instant from,
-        Instant to,
-        int page,
-        int size
-    ) {
+            String actor,
+            String rt,
+            String rid,
+            String type,
+            Instant from,
+            Instant to,
+            int page,
+            int size) {
 
         if (page < 0 || size < 1 || size > 200) {
             throw new IllegalArgumentException(
@@ -209,18 +262,18 @@ public class AuditLogService {
     }
 
     private void filter(
-        StringBuilder q,
-        List<Object> a,
-        String col,
-        String v
-    ) {
+            StringBuilder q,
+            List<Object> a,
+            String col,
+            String v) {
+
         if (v != null && !v.isBlank()) {
             q.append(" AND ").append(col).append("=?");
             a.add(v);
         }
     }
 
-    // Verify all records, including archived records.
+    // Verify the hash chain and stored payload integrity.
     @Transactional(readOnly = true)
     public VerificationResponse verify() {
 
@@ -236,14 +289,46 @@ public class AuditLogService {
 
             if (e.seq != expected) {
                 return new VerificationResponse(
-                    false, e.seq, "SEQUENCE_GAP_OR_REORDER", expected - 1
+                    false,
+                    e.seq,
+                    "SEQUENCE_GAP_OR_REORDER",
+                    expected - 1
                 );
             }
 
             if (!Objects.equals(e.prev, prev)) {
                 return new VerificationResponse(
-                    false, e.seq, "PREVIOUS_HASH_MISMATCH", expected - 1
+                    false,
+                    e.seq,
+                    "PREVIOUS_HASH_MISMATCH",
+                    expected - 1
                 );
+            }
+
+            // Verify the currently stored payload.
+            // Legacy rows without integrity metadata receive
+            // hash-chain verification only.
+            if (e.integrity != null && !e.integrity.isBlank()) {
+
+                String calculatedIntegrity =
+                    Hashing.payloadCommitment(
+                        e.payload,
+                        redactionSecret
+                    );
+
+                boolean integrityMatches = MessageDigest.isEqual(
+                    calculatedIntegrity.getBytes(StandardCharsets.UTF_8),
+                    e.integrity.getBytes(StandardCharsets.UTF_8)
+                );
+
+                if (!integrityMatches) {
+                    return new VerificationResponse(
+                        false,
+                        e.seq,
+                        "PAYLOAD_INTEGRITY_MISMATCH",
+                        expected - 1
+                    );
+                }
             }
 
             String calculatedHash;
@@ -251,20 +336,38 @@ public class AuditLogService {
             if (e.commitment != null && !e.commitment.isBlank()) {
 
                 calculatedHash = Hashing.hashRecordWithCommitment(
-                    e.prev, e.seq, e.id, e.type, e.actor,
-                    e.rt, e.rid, e.commitment, e.time.toString()
+                    e.prev,
+                    e.seq,
+                    e.id,
+                    e.type,
+                    e.actor,
+                    e.rt,
+                    e.rid,
+                    e.commitment,
+                    e.time.toString()
                 );
 
             } else {
+
                 calculatedHash = Hashing.hashRecord(
-                    e.prev, e.seq, e.id, e.type, e.actor,
-                    e.rt, e.rid, e.payload, e.time.toString()
+                    e.prev,
+                    e.seq,
+                    e.id,
+                    e.type,
+                    e.actor,
+                    e.rt,
+                    e.rid,
+                    e.payload,
+                    e.time.toString()
                 );
             }
 
             if (!calculatedHash.equals(e.hash)) {
                 return new VerificationResponse(
-                    false, e.seq, "RECORD_CONTENT_HASH_MISMATCH", expected - 1
+                    false,
+                    e.seq,
+                    "RECORD_CONTENT_HASH_MISMATCH",
+                    expected - 1
                 );
             }
 
@@ -272,8 +375,42 @@ public class AuditLogService {
             expected++;
         }
 
+        // Verify that the chain state agrees with the final record.
+        List<Head> heads = jdbc.query(
+            "SELECT last_sequence,last_hash FROM chain_state WHERE id=1",
+            (rs, n) -> new Head(
+                rs.getLong("last_sequence"),
+                rs.getString("last_hash")
+            )
+        );
+
+        if (heads.isEmpty()) {
+            return new VerificationResponse(
+                false,
+                expected - 1,
+                "CHAIN_STATE_MISSING",
+                rows.size()
+            );
+        }
+
+        Head currentHead = heads.get(0);
+        long actualLastSequence = expected - 1;
+
+        if (currentHead.sequence != actualLastSequence
+                || !Objects.equals(currentHead.hash, prev)) {
+            return new VerificationResponse(
+                false,
+                actualLastSequence,
+                "CHAIN_STATE_MISMATCH",
+                rows.size()
+            );
+        }
+
         return new VerificationResponse(
-            true, null, null, rows.size()
+            true,
+            null,
+            null,
+            rows.size()
         );
     }
 
@@ -303,16 +440,16 @@ public class AuditLogService {
 
     // Build a self-contained chain export.
     private Map<String, Object> bundle(
-        String field,
-        String value,
-        List<Map<String, Object>> matchingRows
-    ) {
+            String field,
+            String value,
+            List<Map<String, Object>> matchingRows) {
 
         Map<String, Object> b = new LinkedHashMap<>();
 
         b.put("formatVersion", 3);
         b.put("hashAlgorithm", "SHA-256");
         b.put("commitmentAlgorithm", "HMAC-SHA256");
+        b.put("payloadIntegrityAlgorithm", "HMAC-SHA256");
         b.put("filter", Map.of("field", field, "value", value));
         b.put("records", matchingRows);
 
@@ -339,9 +476,11 @@ public class AuditLogService {
         b.put(
             "verificationNote",
             "Verify chainRecords from GENESIS through the last matching " +
-            "record using the previousHash, recordHash and payloadCommitment " +
-            "fields. The bundle includes preceding records because omitted " +
-            "records cannot be independently verified using hashes alone."
+            "record using previousHash, recordHash and payloadCommitment. " +
+            "Where payloadIntegrity is present, verify the currently stored " +
+            "payload using the configured HMAC secret. The bundle includes " +
+            "preceding records because omitted records cannot be independently " +
+            "verified using hashes alone."
         );
 
         b.put(
@@ -364,7 +503,8 @@ public class AuditLogService {
         }
 
         Instant cutoff = Instant.now().minus(
-            retentionDays, ChronoUnit.DAYS
+            retentionDays,
+            ChronoUnit.DAYS
         );
 
         return jdbc.update(
@@ -377,9 +517,8 @@ public class AuditLogService {
     // Redact selected top-level payload fields.
     @Transactional
     public AuditEventResponse redactPayload(
-        long sequence,
-        List<String> fields
-    ) {
+            long sequence,
+            List<String> fields) {
 
         if (fields == null || fields.isEmpty()) {
             throw new IllegalArgumentException(
@@ -430,9 +569,19 @@ public class AuditLogService {
         String updatedPayload =
             CanonicalJson.canonicalize(payload, mapper);
 
+        // Update payload and its integrity HMAC together.
+        String updatedIntegrity = Hashing.payloadCommitment(
+            updatedPayload,
+            redactionSecret
+        );
+
         jdbc.update(
-            "UPDATE audit_event SET payload_json=? WHERE sequence_no=?",
-            updatedPayload, sequence
+            "UPDATE audit_event " +
+            "SET payload_json=?, payload_integrity=? " +
+            "WHERE sequence_no=?",
+            updatedPayload,
+            updatedIntegrity,
+            sequence
         );
 
         return jdbc.queryForObject(
@@ -445,9 +594,8 @@ public class AuditLogService {
     // Basic account-access compliance report.
     @Transactional(readOnly = true)
     public Map<String, Object> accountAccessReport(
-        Instant from,
-        Instant to
-    ) {
+            Instant from,
+            Instant to) {
 
         StringBuilder sql = new StringBuilder(
             "SELECT actor_id, resource_id, COUNT(*) AS access_count, " +
@@ -483,10 +631,12 @@ public class AuditLogService {
         report.put("generatedAt", Instant.now().toString());
         report.put("from", from);
         report.put("to", to);
+
         report.put(
             "assumption",
             "Only ACCOUNT_ACCESS events with resourceType ACCOUNT are included."
         );
+
         report.put("results", results);
 
         return report;
@@ -506,16 +656,25 @@ public class AuditLogService {
             row.put("resourceType", rs.getString("resource_type"));
             row.put("resourceId", rs.getString("resource_id"));
             row.put("payload", parse(rs.getString("payload_json")));
+
             row.put(
                 "timestamp",
                 rs.getTimestamp("occurred_at").toInstant()
             );
+
             row.put("previousHash", rs.getString("previous_hash"));
             row.put("recordHash", rs.getString("record_hash"));
+
             row.put(
                 "payloadCommitment",
                 rs.getString("payload_commitment")
             );
+
+            row.put(
+                "payloadIntegrity",
+                rs.getString("payload_integrity")
+            );
+
             row.put("archived", rs.getBoolean("archived"));
 
             return row;
@@ -536,6 +695,7 @@ public class AuditLogService {
             rs.getTimestamp("occurred_at").toInstant(),
             rs.getString("previous_hash"),
             rs.getString("record_hash"),
+            rs.getString("payload_integrity"),
             rs.getBoolean("archived")
         );
     }
@@ -554,21 +714,30 @@ public class AuditLogService {
             rs.getTimestamp("occurred_at").toInstant(),
             rs.getString("previous_hash"),
             rs.getString("record_hash"),
-            rs.getString("payload_commitment")
+            rs.getString("payload_commitment"),
+            rs.getString("payload_integrity")
         );
     }
 
     private Map<String, Object> parse(String s) {
+
         try {
             return mapper.readValue(
-                s, new TypeReference<Map<String, Object>>() {}
+                s,
+                new TypeReference<Map<String, Object>>() {}
             );
+
         } catch (Exception e) {
-            throw new IllegalStateException(e);
+            throw new IllegalStateException(
+                "Unable to parse stored audit payload", e
+            );
         }
     }
 
-    private record Head(long sequence, String hash) {}
+    private record Head(
+        long sequence,
+        String hash
+    ) {}
 
     private record Stored(
         long seq,
@@ -581,6 +750,7 @@ public class AuditLogService {
         Instant time,
         String prev,
         String hash,
-        String commitment
+        String commitment,
+        String integrity
     ) {}
 }

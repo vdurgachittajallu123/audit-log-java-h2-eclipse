@@ -5,7 +5,7 @@ CREATE TABLE IF NOT EXISTS chain_state (
     last_hash VARCHAR(64) NOT NULL
 );
 
--- Create the initial chain state only if it does not already exist.
+-- Initialize the chain state.
 INSERT INTO chain_state (id, last_sequence, last_hash)
 SELECT 1, 0, 'GENESIS'
 WHERE NOT EXISTS (
@@ -24,29 +24,31 @@ CREATE TABLE IF NOT EXISTS audit_event (
     previous_hash VARCHAR(64) NOT NULL,
     record_hash VARCHAR(64) NOT NULL,
     payload_commitment VARCHAR(64),
+    payload_integrity VARCHAR(64),
     archived BOOLEAN NOT NULL DEFAULT FALSE,
     idempotency_key VARCHAR(100),
     idempotency_fingerprint VARCHAR(64)
-
 );
 
--- Add the column to an existing database if it is missing.
+-- Migrations for existing databases.
 ALTER TABLE audit_event
 ADD COLUMN IF NOT EXISTS idempotency_key VARCHAR(100);
 
--- Prevent duplicate idempotency keys.
-CREATE UNIQUE INDEX IF NOT EXISTS idx_audit_idempotency
-ON audit_event(idempotency_key);
-
--- Add the request fingerprint column if missing
 ALTER TABLE audit_event
 ADD COLUMN IF NOT EXISTS idempotency_fingerprint VARCHAR(64);
 
+ALTER TABLE audit_event
+ADD COLUMN IF NOT EXISTS payload_integrity VARCHAR(64);
+
+-- Indexes.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_audit_idempotency
+ON audit_event(idempotency_key);
+
 CREATE INDEX IF NOT EXISTS idx_audit_actor
-    ON audit_event(actor_id);
+ON audit_event(actor_id);
 
 CREATE INDEX IF NOT EXISTS idx_audit_resource
-    ON audit_event(resource_type, resource_id);
+ON audit_event(resource_type, resource_id);
 
 CREATE INDEX IF NOT EXISTS idx_audit_type_time
-    ON audit_event(event_type, occurred_at);
+ON audit_event(event_type, occurred_at);

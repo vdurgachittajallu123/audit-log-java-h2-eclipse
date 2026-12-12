@@ -88,8 +88,8 @@ The following table maps the implemented features to their corresponding source-
 The complete Maven test suite was executed successfully on 2026-12-11.
 
 **Test Results:**
-- Total tests: 20
-- Passed: 20
+- Total tests: 32
+- Passed: 32
 - Failures: 0
 - Errors: 0
 - Skipped: 0

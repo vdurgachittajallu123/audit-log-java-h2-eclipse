@@ -16,20 +16,17 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-
 @SpringBootTest(properties = {
     "spring.datasource.url=jdbc:h2:mem:auditlogtest;DB_CLOSE_DELAY=-1",
     "spring.datasource.driver-class-name=org.h2.Driver",
     "spring.sql.init.mode=always",
     "audit.retention.days=1",
-    "audit.redaction.secret=TestSecretForAutomatedTests",
+    "audit.redaction.secret=TestOnly-HMAC-Secret-At-Least-32-Bytes",
     "audit.security.read.username=audituser",
     "audit.security.read.password=ReadOnlyTest123!",
     "audit.security.admin.username=auditadmin",
     "audit.security.admin.password=AdminTest123!"
 })
-
-
 class AuditLogServiceTest {
 
     @Autowired
@@ -44,6 +41,7 @@ class AuditLogServiceTest {
     @BeforeEach
     void cleanTestDatabase() {
         jdbc.update("DELETE FROM audit_event");
+
         jdbc.update(
             "UPDATE chain_state SET last_sequence=0, last_hash='GENESIS' WHERE id=1"
         );
@@ -86,15 +84,19 @@ class AuditLogServiceTest {
         Map<String, Object> export =
             service.exportActor("test-user");
 
-        assertEquals(1,
-            ((List<?>) export.get("records")).size());
+        assertEquals(
+            1,
+            ((List<?>) export.get("records")).size()
+        );
 
         Map<?, ?> record =
             (Map<?, ?>) ((List<?>) export.get("records")).get(0);
 
-        Map<?, ?> payload = (Map<?, ?>) record.get("payload");
+        Map<?, ?> payload =
+            (Map<?, ?>) record.get("payload");
 
         assertEquals("[REDACTED]", payload.get("accountNumber"));
+        assertNotNull(record.get("payloadIntegrity"));
 
         Map<?, ?> verification =
             mapper.convertValue(service.verify(), Map.class);
@@ -153,8 +155,11 @@ class AuditLogServiceTest {
             mapper.convertValue(service.verify(), Map.class);
 
         assertEquals(true, verification.get("intact"));
-       // assertEquals(1, verification.get("recordsChecked"));
-        assertEquals(1L, ((Number) verification.get("recordsChecked")).longValue());
+
+        assertEquals(
+            1L,
+            ((Number) verification.get("recordsChecked")).longValue()
+        );
     }
 
     @Test
@@ -175,24 +180,32 @@ class AuditLogServiceTest {
 
         assertEquals(3, actorExport.get("formatVersion"));
 
-        assertEquals(1,
-            ((List<?>) actorExport.get("records")).size());
+        assertEquals(
+            1,
+            ((List<?>) actorExport.get("records")).size()
+        );
 
-        assertEquals(1,
-            ((List<?>) resourceExport.get("records")).size());
+        assertEquals(
+            1,
+            ((List<?>) resourceExport.get("records")).size()
+        );
 
         Map<?, ?> record =
             (Map<?, ?>) ((List<?>) actorExport.get("records")).get(0);
 
         assertNotNull(record.get("payloadCommitment"));
+        assertNotNull(record.get("payloadIntegrity"));
         assertNotNull(record.get("recordHash"));
 
-        assertEquals(1,
-            ((List<?>) actorExport.get("chainRecords")).size());
+        assertEquals(
+            1,
+            ((List<?>) actorExport.get("chainRecords")).size()
+        );
     }
-    
+
     @Test
     void negativePageNumberIsRejected() {
+
         assertThrows(IllegalArgumentException.class, () ->
             service.query(
                 null, null, null, null,
@@ -203,6 +216,7 @@ class AuditLogServiceTest {
 
     @Test
     void zeroPageSizeIsRejected() {
+
         assertThrows(IllegalArgumentException.class, () ->
             service.query(
                 null, null, null, null,
@@ -213,6 +227,7 @@ class AuditLogServiceTest {
 
     @Test
     void pageSizeAbove200IsRejected() {
+
         assertThrows(IllegalArgumentException.class, () ->
             service.query(
                 null, null, null, null,
@@ -220,7 +235,6 @@ class AuditLogServiceTest {
             )
         );
     }
-    
 
     @Test
     void tamperedRecordIsDetectedByVerification() {
@@ -232,7 +246,6 @@ class AuditLogServiceTest {
             Map.of("action", "viewed")
         ));
 
-        // Directly modify the stored record to simulate tampering.
         jdbc.update(
             "UPDATE audit_event SET record_hash=? WHERE sequence_no=1",
             "tampered-hash"
@@ -242,10 +255,64 @@ class AuditLogServiceTest {
             mapper.convertValue(service.verify(), Map.class);
 
         assertEquals(false, verification.get("intact"));
-        assertEquals("RECORD_CONTENT_HASH_MISMATCH",
-            verification.get("violation"));
+
+        assertEquals(
+            "RECORD_CONTENT_HASH_MISMATCH",
+            verification.get("violation")
+        );
     }
-    
+
+    @Test
+    void tamperedPayloadIsDetectedByVerification() {
+
+        service.append(createEvent(
+            "test-user",
+            "ACC-TAMPER-2",
+            Instant.now(),
+            Map.of("action", "viewed")
+        ));
+
+        jdbc.update(
+            "UPDATE audit_event SET payload_json=? WHERE sequence_no=1",
+            "{\"action\":\"modified\"}"
+        );
+
+        Map<?, ?> verification =
+            mapper.convertValue(service.verify(), Map.class);
+
+        assertEquals(false, verification.get("intact"));
+
+        assertEquals(
+            "PAYLOAD_INTEGRITY_MISMATCH",
+            verification.get("violation")
+        );
+    }
+
+    @Test
+    void tamperedChainStateIsDetectedByVerification() {
+
+        service.append(createEvent(
+            "test-user",
+            "ACC-TAMPER-3",
+            Instant.now(),
+            Map.of("action", "viewed")
+        ));
+
+        jdbc.update(
+            "UPDATE chain_state SET last_hash=? WHERE id=1",
+            "tampered-chain-head"
+        );
+
+        Map<?, ?> verification =
+            mapper.convertValue(service.verify(), Map.class);
+
+        assertEquals(false, verification.get("intact"));
+
+        assertEquals(
+            "CHAIN_STATE_MISMATCH",
+            verification.get("violation")
+        );
+    }
 
     @Test
     void accountAccessReportGroupsEventsCorrectly() {
@@ -267,18 +334,20 @@ class AuditLogServiceTest {
         Map<String, Object> report =
             service.accountAccessReport(null, null);
 
-        List<?> results = (List<?>) report.get("results");
+        List<?> results =
+            (List<?>) report.get("results");
 
         assertEquals(1, results.size());
 
-        Map<?, ?> result = (Map<?, ?>) results.get(0);
+        Map<?, ?> result =
+            (Map<?, ?>) results.get(0);
 
         assertEquals("user-1", result.get("actor_id"));
         assertEquals("ACC-100", result.get("resource_id"));
-        assertEquals(2L,
-            ((Number) result.get("access_count")).longValue());
+
+        assertEquals(
+            2L,
+            ((Number) result.get("access_count")).longValue()
+        );
     }
-
-
-
 }

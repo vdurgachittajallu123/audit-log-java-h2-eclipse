@@ -17,7 +17,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
     "spring.datasource.url=jdbc:h2:mem:securitytest;DB_CLOSE_DELAY=-1",
     "spring.datasource.driver-class-name=org.h2.Driver",
     "spring.sql.init.mode=always",
-    "audit.redaction.secret=TestSecretForAutomatedTests",
+    "audit.redaction.secret=TestOnly-HMAC-Secret-At-Least-32-Bytes",
     "audit.security.read.username=audituser",
     "audit.security.read.password=ReadOnlyTest123!",
     "audit.security.admin.username=auditadmin",
@@ -28,6 +28,18 @@ class AuditSecurityTest {
 
     @Autowired
     private MockMvc mockMvc;
+
+    private static final String REQUEST = """
+        {
+            "eventType": "ACCOUNT_ACCESS",
+            "actorId": "test-user",
+            "resourceType": "ACCOUNT",
+            "resourceId": "ACC-101",
+            "payload": {
+                "action": "viewed"
+            }
+        }
+        """;
 
     @Test
     void unauthenticatedUserCannotAccessAuditApi() throws Exception {
@@ -44,24 +56,18 @@ class AuditSecurityTest {
     }
 
     @Test
+    void readOnlyUserCanVerifyAuditRecords() throws Exception {
+        mockMvc.perform(get("/audit/verify")
+                .with(httpBasic("audituser", "ReadOnlyTest123!")))
+            .andExpect(status().isOk());
+    }
+
+    @Test
     void readOnlyUserCannotCreateAuditEvent() throws Exception {
-
-        String request = """
-            {
-                "eventType": "ACCOUNT_ACCESS",
-                "actorId": "test-user",
-                "resourceType": "ACCOUNT",
-                "resourceId": "ACC-101",
-                "payload": {
-                    "action": "viewed"
-                }
-            }
-            """;
-
         mockMvc.perform(post("/audit")
                 .with(httpBasic("audituser", "ReadOnlyTest123!"))
                 .contentType(MediaType.APPLICATION_JSON)
-                .content(request))
+                .content(REQUEST))
             .andExpect(status().isForbidden());
     }
 
@@ -81,24 +87,11 @@ class AuditSecurityTest {
 
     @Test
     void adminUserCanCreateAuditEvent() throws Exception {
-
-        String request = """
-            {
-                "eventType": "ACCOUNT_ACCESS",
-                "actorId": "admin-test-user",
-                "resourceType": "ACCOUNT",
-                "resourceId": "ACC-101",
-                "payload": {
-                    "action": "viewed"
-                }
-            }
-            """;
-
         mockMvc.perform(post("/audit")
                 .with(httpBasic("auditadmin", "AdminTest123!"))
                 .header("Idempotency-Key", "admin-test-key")
                 .contentType(MediaType.APPLICATION_JSON)
-                .content(request))
+                .content(REQUEST))
             .andExpect(status().isCreated());
     }
 
@@ -106,6 +99,44 @@ class AuditSecurityTest {
     void adminUserCanExportAuditRecords() throws Exception {
         mockMvc.perform(get("/audit/export/actor/test-user")
                 .with(httpBasic("auditadmin", "AdminTest123!")))
+            .andExpect(status().isOk());
+    }
+
+    @Test
+    void missingIdempotencyKeyIsRejected() throws Exception {
+        mockMvc.perform(post("/audit")
+                .with(httpBasic("auditadmin", "AdminTest123!"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(REQUEST))
+            .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void blankIdempotencyKeyIsRejected() throws Exception {
+        mockMvc.perform(post("/audit")
+                .with(httpBasic("auditadmin", "AdminTest123!"))
+                .header("Idempotency-Key", "")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(REQUEST))
+            .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void repeatedRequestWithSameIdempotencyKeyDoesNotCreateDuplicate()
+            throws Exception {
+
+        mockMvc.perform(post("/audit")
+                .with(httpBasic("auditadmin", "AdminTest123!"))
+                .header("Idempotency-Key", "duplicate-test-key")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(REQUEST))
+            .andExpect(status().isCreated());
+
+        mockMvc.perform(post("/audit")
+                .with(httpBasic("auditadmin", "AdminTest123!"))
+                .header("Idempotency-Key", "duplicate-test-key")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(REQUEST))
             .andExpect(status().isOk());
     }
 
@@ -126,6 +157,7 @@ class AuditSecurityTest {
 
         mockMvc.perform(post("/audit")
                 .with(httpBasic("auditadmin", "AdminTest123!"))
+                .header("Idempotency-Key", "invalid-event-key")
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(request))
             .andExpect(status().isBadRequest());
@@ -146,6 +178,7 @@ class AuditSecurityTest {
 
         mockMvc.perform(post("/audit")
                 .with(httpBasic("auditadmin", "AdminTest123!"))
+                .header("Idempotency-Key", "invalid-payload-key")
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(request))
             .andExpect(status().isBadRequest());

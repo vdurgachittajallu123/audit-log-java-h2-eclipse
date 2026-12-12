@@ -55,26 +55,56 @@ SHA-256 is used to calculate record hashes. Each record includes the previous re
 
 The verification endpoint checks sequence continuity, previous-hash references, and record content hashes.
 
-### Payload Redaction
+## Payload Redaction and Integrity
 
-HMAC-SHA256 is used to create a payload commitment using a configured secret. Redaction replaces selected top-level payload values with `[REDACTED]` while preserving the original commitment and record hash.
+New audit events receive an HMAC-SHA256 commitment based on the original canonical payload.
 
+A separate `payload_integrity` value tracks the currently stored payload.
+
+The record hash uses the original payload commitment rather than the mutable payload JSON.
+
+When selected payload fields are redacted:
+
+- Selected values are replaced with `[REDACTED]`.
+- The original payload commitment remains unchanged.
+- The original record hash remains unchanged.
+- The payload integrity value is updated for the redacted payload.
+- The hash chain remains verifiable.
+
+The HMAC secret must be configured securely and must not be committed to source control.
 ### Retention and Export
 
 Expired records can be marked as archived and excluded from normal queries. Verification includes archived records.
 
 Export endpoints provide actor-based and resource-based audit data with chain metadata.
 
-### Authentication and Authorization
+## Authentication and Authorization
 
-Spring Security provides HTTP Basic Authentication for the audit API.
+The application uses Spring Security with HTTP Basic Authentication.
 
-- The API requires the `AUDIT` role for `/audit/**` endpoints.
-- Passwords are encoded using BCrypt.
-- Stateless session management is configured.
-- Credentials and the HMAC secret are supplied through environment variables rather than committed to the repository.
+Two in-memory roles are configured:
 
-The current implementation uses a single in-memory audit user for prototype testing.
+- `AUDIT_READ`
+- `AUDIT_ADMIN`
+
+The READ role can access:
+
+- `GET /audit`
+- `GET /audit/verify`
+- `GET /audit/compliance/access-report`
+
+The ADMIN role can access all audit operations, including:
+
+- Event creation.
+- Actor and resource exports.
+- Retention archiving.
+- Payload redaction.
+
+Passwords are encoded using BCrypt.
+
+Credentials are provided through environment variables rather than hardcoded application credentials.
+
+The current implementation uses in-memory authentication and is intended for the assessment prototype, not as a production identity-management solution.
 
 ## 5. Testing and Validation
 
@@ -110,15 +140,25 @@ Tests cover:
 3. Rejecting blank event types.
 4. Rejecting requests with null payloads.
 
-### Automated Test Results
+## Automated Test Inventory
 
-- AuditLogServiceTest.java: 9 passed.
-- HashingTest.java: 2 passed.
-- AuditSecurityTest.java: 4 passed.
+The project contains three automated test classes.
 
-**Total automated tests: 15**
+### AuditLogServiceTest.java
 
-**Passed: 15 | Failed: 0**
+11 test methods covering service operations, retention, redaction, exports, pagination, integrity verification, and compliance reporting.
+
+### HashingTest.java
+
+8 test methods covering SHA-256, length-prefixed hashing, HMAC-SHA256 commitments, secret validation, and commitment-based record hashing.
+
+### AuditSecurityTest.java
+
+13 test methods covering authentication, READ and ADMIN permissions, event creation, exports, retention, request validation, and idempotency.
+
+The latest reviewed test sources contain 32 test methods in total.
+
+The latest test versions are pending final execution. No claim of a successful final test run should be made until Maven test completes successfully.
 
 The automated tests use an in-memory H2 database to avoid changing the local file-based database.
 
